@@ -11,6 +11,7 @@ export type PlayerRole = 'PLAYER' | 'SPYMASTER' | 'SPECTATOR';
 export type CardType = 'RED' | 'BLUE' | 'NEUTRAL' | 'ASSASSIN';
 export type TurnPhase = 'WAITING_FOR_GUESSER' | 'WAITING_FOR_HINT' | 'GUESSING' | 'ENDED';
 export type DictionaryDifficulty = 'EASY' | 'MEDIUM' | 'HARD';
+export type GameResultReason = 'ALL_TEAM_CARDS_REVEALED' | 'ASSASSIN_REVEALED' | 'MANUAL_END' | 'ABANDONED';
 
 export interface RoomSummary {
   id: string;
@@ -54,6 +55,9 @@ export interface GameState {
   status: GameStatus;
   boardSize: number;
   currentTeam: Team;
+  winnerTeam: Team | null;
+  resultReason: GameResultReason | null;
+  finishedAt: string | null;
   startedAt: string;
   score: GameScore;
   currentTurn: TurnState | null;

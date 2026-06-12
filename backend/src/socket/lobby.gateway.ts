@@ -20,6 +20,12 @@ import type { RoomStateAck, SocketAck, SocketAuthData, SocketClientData, SocketE
 
 const ROOM_EVENT_STATE = 'room:state';
 const GAME_EVENT_STARTED = 'game:started';
+const GAME_EVENT_GUESSER_SELECTED = 'game:guesser-selected';
+const GAME_EVENT_HINT_GIVEN = 'game:hint-given';
+const GAME_EVENT_CARD_REVEALED = 'game:card-revealed';
+const GAME_EVENT_TURN_ENDED = 'game:turn-ended';
+const GAME_EVENT_FINISHED = 'game:finished';
+const GAME_EVENT_ERROR = 'game:error';
 const SOCKET_EVENT_ERROR = 'error';
 
 @WebSocketGateway({
@@ -190,6 +196,70 @@ export class LobbyGateway implements OnGatewayInit, OnGatewayConnection, OnGatew
     });
   }
 
+  @SubscribeMessage('game:select-guesser')
+  async selectGuesser(@ConnectedSocket() client: Socket, @MessageBody() payload: unknown): Promise<RoomStateAck> {
+    return this.runAction(client, async (session) => {
+      const playerId = this.readString(payload, 'playerId');
+      const result = await this.gameService.selectGuesser(session.roomCode, session.playerId, playerId);
+      this.server.to(this.roomName(session.roomCode)).emit(GAME_EVENT_GUESSER_SELECTED, result.event);
+      await this.broadcastRoomState(session.roomCode);
+      return result.state;
+    });
+  }
+
+  @SubscribeMessage('game:give-hint')
+  async giveHint(@ConnectedSocket() client: Socket, @MessageBody() payload: unknown): Promise<RoomStateAck> {
+    return this.runAction(client, async (session) => {
+      const word = this.readString(payload, 'word');
+      const count = this.readPositiveInteger(payload, 'count');
+      const result = await this.gameService.giveHint(session.roomCode, session.playerId, word, count);
+      this.server.to(this.roomName(session.roomCode)).emit(GAME_EVENT_HINT_GIVEN, result.event);
+      await this.broadcastRoomState(session.roomCode);
+      return result.state;
+    });
+  }
+
+  @SubscribeMessage('game:request-card-reveal')
+  async requestCardReveal(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() payload: unknown
+  ): Promise<SocketAck<{ cardId: string; word: string }>> {
+    return this.runAction(client, async (session) => {
+      const cardId = this.readString(payload, 'cardId');
+      return this.gameService.requestCardReveal(session.roomCode, session.playerId, cardId);
+    });
+  }
+
+  @SubscribeMessage('game:confirm-card-reveal')
+  async confirmCardReveal(@ConnectedSocket() client: Socket, @MessageBody() payload: unknown): Promise<RoomStateAck> {
+    return this.runAction(client, async (session) => {
+      const cardId = this.readString(payload, 'cardId');
+      const result = await this.gameService.confirmCardReveal(session.roomCode, session.playerId, cardId);
+      this.server.to(this.roomName(session.roomCode)).emit(GAME_EVENT_CARD_REVEALED, result.revealed);
+
+      if (result.turnEnded) {
+        this.server.to(this.roomName(session.roomCode)).emit(GAME_EVENT_TURN_ENDED, result.turnEnded);
+      }
+
+      if (result.finished) {
+        this.server.to(this.roomName(session.roomCode)).emit(GAME_EVENT_FINISHED, result.finished);
+      }
+
+      await this.broadcastRoomState(session.roomCode);
+      return result.state;
+    });
+  }
+
+  @SubscribeMessage('game:end-turn')
+  async endTurn(@ConnectedSocket() client: Socket): Promise<RoomStateAck> {
+    return this.runAction(client, async (session) => {
+      const result = await this.gameService.endTurn(session.roomCode, session.playerId);
+      this.server.to(this.roomName(session.roomCode)).emit(GAME_EVENT_TURN_ENDED, result.event);
+      await this.broadcastRoomState(session.roomCode);
+      return result.state;
+    });
+  }
+
   private async runAction<T>(
     client: Socket,
     action: (session: SocketClientData) => Promise<T>
@@ -291,6 +361,14 @@ export class LobbyGateway implements OnGatewayInit, OnGatewayConnection, OnGatew
     return payload[field];
   }
 
+  private readPositiveInteger(payload: unknown, field: string): number {
+    if (!this.isRecord(payload) || typeof payload[field] !== 'number' || !Number.isInteger(payload[field])) {
+      throw new ApiError(HttpStatus.BAD_REQUEST, 'INVALID_HINT', 'Некорректное число подсказки', { field });
+    }
+
+    return payload[field];
+  }
+
   private readTeam(payload: unknown, field: string): Team {
     const team = this.readNullableTeam(payload, field);
 
@@ -358,7 +436,9 @@ export class LobbyGateway implements OnGatewayInit, OnGatewayConnection, OnGatew
   }
 
   private emitError(client: Socket, error: unknown): void {
-    client.emit(SOCKET_EVENT_ERROR, this.toErrorPayload(error));
+    const payload = this.toErrorPayload(error);
+    client.emit(SOCKET_EVENT_ERROR, payload);
+    client.emit(GAME_EVENT_ERROR, payload);
   }
 
   private toErrorPayload(error: unknown): SocketErrorPayload {

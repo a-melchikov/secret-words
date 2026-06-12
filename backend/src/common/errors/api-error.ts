@@ -8,6 +8,14 @@ export type ApiErrorCode =
   | 'PLAYER_NOT_FOUND'
   | 'PLAYER_NAME_TAKEN'
   | 'NOT_HOST'
+  | 'NOT_YOUR_TURN'
+  | 'NOT_SPYMASTER'
+  | 'NOT_SELECTED_GUESSER'
+  | 'INVALID_HINT'
+  | 'CARD_ALREADY_REVEALED'
+  | 'MAX_GUESSES_REACHED'
+  | 'GAME_NOT_STARTED'
+  | 'GAME_ALREADY_FINISHED'
   | 'VALIDATION_ERROR';
 
 export interface ApiErrorResponse {

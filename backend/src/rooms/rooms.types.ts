@@ -1,4 +1,12 @@
-import type { CardType, GameStatus, PlayerRole, RoomStatus, Team, TurnPhase } from '@prisma/client';
+import type {
+  CardType,
+  GameResultReason,
+  GameStatus,
+  PlayerRole,
+  RoomStatus,
+  Team,
+  TurnPhase
+} from '@prisma/client';
 
 export interface RoomSummary {
   id: string;
@@ -42,6 +50,9 @@ export interface GameState {
   status: GameStatus;
   boardSize: number;
   currentTeam: Team;
+  winnerTeam: Team | null;
+  resultReason: GameResultReason | null;
+  finishedAt: string | null;
   startedAt: string;
   score: GameScore;
   currentTurn: TurnState | null;

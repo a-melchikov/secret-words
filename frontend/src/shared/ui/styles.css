@@ -460,6 +460,11 @@ p {
   color: #111827;
   text-align: center;
   overflow: hidden;
+  cursor: pointer;
+}
+
+.game-card:disabled {
+  cursor: default;
 }
 
 .game-card span {
@@ -511,6 +516,76 @@ p {
   gap: 12px;
 }
 
+.turn-panel,
+.finished-panel {
+  display: grid;
+  gap: 12px;
+  width: min(720px, 100%);
+  padding: 16px;
+  border: 1px solid #d9dde5;
+  border-radius: 8px;
+  background: #ffffff;
+}
+
+.turn-panel h2,
+.finished-panel h2 {
+  margin: 0;
+  color: #111827;
+  font-size: 22px;
+}
+
+.hint-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 96px auto;
+  gap: 8px;
+  align-items: center;
+}
+
+.hint-form input {
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid #c7ced9;
+  border-radius: 8px;
+  font: inherit;
+}
+
+.status-message {
+  width: fit-content;
+  padding: 8px 12px;
+  border: 1px solid #bbf7d0;
+  border-radius: 8px;
+  background: #f0fdf4;
+  color: #166534;
+  font-size: 16px;
+  font-weight: 800;
+}
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgba(17, 24, 39, 0.42);
+  z-index: 20;
+}
+
+.modal-panel {
+  display: grid;
+  gap: 16px;
+  width: min(420px, 100%);
+  padding: 20px;
+  border-radius: 8px;
+  background: #ffffff;
+  box-shadow: 0 24px 80px rgba(17, 24, 39, 0.25);
+}
+
+.modal-panel h2 {
+  margin: 0;
+  color: #111827;
+  font-size: 24px;
+}
+
 @media (max-width: 640px) {
   .topbar {
     align-items: flex-start;
@@ -556,5 +631,9 @@ p {
 
   .game-card span {
     font-size: 11px;
+  }
+
+  .hint-form {
+    grid-template-columns: 1fr;
   }
 }

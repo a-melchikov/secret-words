@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import type { Socket } from 'socket.io-client';
 import { useAppStore } from '../app/store';
@@ -8,6 +8,7 @@ import {
   roomsApi,
   type CardState,
   type CardType,
+  type GameResultReason,
   type PlayerSummary,
   type RoomStateResponse,
   type Team
@@ -20,6 +21,10 @@ interface SocketErrorPayload {
   details?: unknown;
 }
 
+type SocketAck<T = unknown> =
+  | { ok: true; data?: T }
+  | { ok: false; error: SocketErrorPayload };
+
 export function GamePage(): JSX.Element {
   const { roomCode } = useParams();
   const socketRef = useRef<Socket | null>(null);
@@ -31,6 +36,10 @@ export function GamePage(): JSX.Element {
   const setError = useLobbyStore((state) => state.setError);
   const storeError = useLobbyStore((state) => state.error);
   const [isLoading, setIsLoading] = useState(false);
+  const [hintWord, setHintWord] = useState('');
+  const [hintCount, setHintCount] = useState(1);
+  const [pendingReveal, setPendingReveal] = useState<CardState | null>(null);
+  const [actionMessage, setActionMessage] = useState<string | null>(null);
   const session = useMemo(() => {
     if (!storedRoomCode || !playerId || !sessionToken) {
       return null;
@@ -64,6 +73,15 @@ export function GamePage(): JSX.Element {
     });
     socket.on('error', (socketError: SocketErrorPayload) => {
       setError(socketError.message);
+    });
+    socket.on('game:error', (socketError: SocketErrorPayload) => {
+      setError(socketError.message);
+    });
+    socket.on('game:card-revealed', (payload: { word: string; revealedType: CardType }) => {
+      setActionMessage(`Открыто: ${payload.word} — ${cardTypeLabel(payload.revealedType)}`);
+    });
+    socket.on('game:finished', (payload: { winnerTeam: Team; reason: GameResultReason }) => {
+      setActionMessage(`Игра завершена: ${teamLabel(payload.winnerTeam)} победила, ${finishReasonLabel(payload.reason)}`);
     });
 
     roomsApi
@@ -129,50 +147,223 @@ export function GamePage(): JSX.Element {
   const { game } = roomState;
   const redPlayers = roomState.players.filter((player) => player.team === 'RED');
   const bluePlayers = roomState.players.filter((player) => player.team === 'BLUE');
+  const currentTurn = game.currentTurn;
+  const isCurrentSpymaster =
+    roomState.me.role === 'SPYMASTER' &&
+    roomState.me.team === game.currentTeam &&
+    currentTurn?.spymasterPlayerId === roomState.me.id;
+  const isSelectedGuesser = currentTurn?.guesserPlayerId === roomState.me.id;
+  const remainingGuesses =
+    currentTurn?.hintCount === null || currentTurn?.hintCount === undefined
+      ? null
+      : Math.max(0, currentTurn.hintCount + 1 - currentTurn.guessesMade);
+
+  function emitGameAction<T>(
+    eventName: string,
+    payload: Record<string, unknown>,
+    onSuccess?: (data: T | undefined) => void
+  ): void {
+    if (!socketRef.current?.connected) {
+      setError('Нет подключения к игре');
+      return;
+    }
+
+    socketRef.current.emit(eventName, payload, (ack: SocketAck<T>) => {
+      if (!ack.ok) {
+        setError(ack.error.message);
+        return;
+      }
+
+      setError(null);
+      onSuccess?.(ack.data);
+    });
+  }
+
+  function handleSelectGuesser(selectedPlayerId: string): void {
+    emitGameAction<RoomStateResponse>('game:select-guesser', { playerId: selectedPlayerId });
+  }
+
+  function handleGiveHint(event: FormEvent<HTMLFormElement>): void {
+    event.preventDefault();
+    emitGameAction<RoomStateResponse>('game:give-hint', {
+      word: hintWord,
+      count: hintCount
+    });
+  }
+
+  function handleRequestReveal(card: CardState): void {
+    emitGameAction<{ cardId: string; word: string }>('game:request-card-reveal', { cardId: card.id }, () => {
+      setPendingReveal(card);
+    });
+  }
+
+  function handleConfirmReveal(): void {
+    if (!pendingReveal) {
+      return;
+    }
+
+    emitGameAction<RoomStateResponse>('game:confirm-card-reveal', { cardId: pendingReveal.id }, () => {
+      setPendingReveal(null);
+    });
+  }
+
+  function handleEndTurn(): void {
+    emitGameAction<RoomStateResponse>('game:end-turn', {});
+  }
 
   return (
     <section className="page-section">
       <h1>Игра</h1>
       {storeError && <p className="error-text">{storeError}</p>}
+      {actionMessage && <p className="status-message">{actionMessage}</p>}
       <div className="room-meta">
         <span>Комната: {roomState.room.code}</span>
         <span>Ход: {teamLabel(game.currentTeam)}</span>
         <span>Роль: {roleLabel(roomState.me)}</span>
       </div>
 
+      {game.status === 'FINISHED' && (
+        <section className="finished-panel">
+          <h2>{game.winnerTeam ? `${teamLabel(game.winnerTeam)} победила` : 'Игра завершена'}</h2>
+          {game.resultReason && <p>{finishReasonLabel(game.resultReason)}</p>}
+        </section>
+      )}
+
       <div className="score-row">
         <span>Красные: {game.score.redRevealed}/{game.score.redTotal}</span>
         <span>Синие: {game.score.blueRevealed}/{game.score.blueTotal}</span>
       </div>
 
+      <section className="turn-panel">
+        <h2>{phaseLabel(currentTurn?.phase ?? 'ENDED')}</h2>
+        {currentTurn?.hintWord && currentTurn.hintCount !== null && (
+          <p>
+            Подсказка: <strong>{currentTurn.hintWord}</strong> {currentTurn.hintCount}. Осталось открытий:{' '}
+            {remainingGuesses ?? 0}
+          </p>
+        )}
+        {isCurrentSpymaster && currentTurn?.phase === 'WAITING_FOR_HINT' && (
+          <form className="hint-form" onSubmit={handleGiveHint}>
+            <input
+              minLength={1}
+              maxLength={64}
+              required
+              value={hintWord}
+              onChange={(event) => setHintWord(event.target.value)}
+              placeholder="Подсказка"
+            />
+            <input
+              min={1}
+              max={25}
+              required
+              type="number"
+              value={hintCount}
+              onChange={(event) => setHintCount(Number(event.target.value))}
+            />
+            <button className="button primary" type="submit">
+              Дать подсказку
+            </button>
+          </form>
+        )}
+        {(isSelectedGuesser || isCurrentSpymaster) && currentTurn?.phase === 'GUESSING' && (
+          <button className="button" type="button" onClick={handleEndTurn}>
+            Завершить ход
+          </button>
+        )}
+      </section>
+
       <div className="game-layout">
         <div className="game-board" aria-label="Поле 5 на 5">
           {game.cards.map((card) => (
-            <GameCard card={card} key={card.id} />
+            <GameCard
+              canRequestReveal={
+                game.status === 'IN_PROGRESS' &&
+                isSelectedGuesser &&
+                currentTurn?.phase === 'GUESSING' &&
+                !card.revealed &&
+                (remainingGuesses ?? 0) > 0
+              }
+              card={card}
+              key={card.id}
+              onRequestReveal={handleRequestReveal}
+            />
           ))}
         </div>
 
         <aside className="game-sidebar">
-          <TeamRoster players={redPlayers} team="RED" />
-          <TeamRoster players={bluePlayers} team="BLUE" />
+          <TeamRoster
+            canSelectGuesser={isCurrentSpymaster && currentTurn?.phase === 'WAITING_FOR_GUESSER'}
+            currentPlayerId={roomState.me.id}
+            onSelectGuesser={handleSelectGuesser}
+            players={redPlayers}
+            team="RED"
+          />
+          <TeamRoster
+            canSelectGuesser={isCurrentSpymaster && currentTurn?.phase === 'WAITING_FOR_GUESSER'}
+            currentPlayerId={roomState.me.id}
+            onSelectGuesser={handleSelectGuesser}
+            players={bluePlayers}
+            team="BLUE"
+          />
         </aside>
       </div>
+
+      {pendingReveal && (
+        <div className="modal-backdrop" role="presentation">
+          <div className="modal-panel" role="dialog" aria-modal="true">
+            <h2>Открыть слово «{pendingReveal.word}»?</h2>
+            <div className="actions">
+              <button className="button primary" type="button" onClick={handleConfirmReveal}>
+                Открыть
+              </button>
+              <button className="button" type="button" onClick={() => setPendingReveal(null)}>
+                Отмена
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 }
 
-function GameCard({ card }: { card: CardState }): JSX.Element {
+function GameCard({
+  canRequestReveal,
+  card,
+  onRequestReveal
+}: {
+  canRequestReveal: boolean;
+  card: CardState;
+  onRequestReveal: (card: CardState) => void;
+}): JSX.Element {
   const typeClass = card.cardType ? `card-${card.cardType.toLowerCase()}` : 'card-hidden';
 
   return (
-    <div className={`game-card ${typeClass}`}>
+    <button
+      className={`game-card ${typeClass}`}
+      disabled={!canRequestReveal}
+      type="button"
+      onClick={() => onRequestReveal(card)}
+    >
       <span>{card.word}</span>
       {card.cardType && <small>{cardTypeLabel(card.cardType)}</small>}
-    </div>
+    </button>
   );
 }
 
-function TeamRoster({ players, team }: { players: PlayerSummary[]; team: Team }): JSX.Element {
+function TeamRoster({
+  canSelectGuesser,
+  currentPlayerId,
+  onSelectGuesser,
+  players,
+  team
+}: {
+  canSelectGuesser: boolean;
+  currentPlayerId: string;
+  onSelectGuesser: (playerId: string) => void;
+  players: PlayerSummary[];
+  team: Team;
+}): JSX.Element {
   return (
     <section className={`team-panel team-${team.toLowerCase()}`}>
       <h2>{teamLabel(team)}</h2>
@@ -182,11 +373,27 @@ function TeamRoster({ players, team }: { players: PlayerSummary[]; team: Team })
             <span className={`color-swatch color-${player.color}`} />
             <span>{player.displayName}</span>
             <span className="badge">{roleLabel(player)}</span>
+            {canSelectGuesser && player.role === 'PLAYER' && player.id !== currentPlayerId && (
+              <button className="button compact" type="button" onClick={() => onSelectGuesser(player.id)}>
+                Угадывает
+              </button>
+            )}
           </div>
         ))}
       </div>
     </section>
   );
+}
+
+function phaseLabel(phase: string): string {
+  const labels: Record<string, string> = {
+    WAITING_FOR_GUESSER: 'Капитан выбирает угадывающего',
+    WAITING_FOR_HINT: 'Капитан даёт подсказку',
+    GUESSING: 'Угадывающий открывает карточки',
+    ENDED: 'Ход завершён'
+  };
+
+  return labels[phase] ?? 'Ход';
 }
 
 function teamLabel(team: Team): string {
@@ -214,4 +421,15 @@ function cardTypeLabel(cardType: CardType): string {
   };
 
   return labels[cardType];
+}
+
+function finishReasonLabel(reason: GameResultReason): string {
+  const labels: Record<GameResultReason, string> = {
+    ALL_TEAM_CARDS_REVEALED: 'Открыты все карточки команды',
+    ASSASSIN_REVEALED: 'Открыта карточка убийцы',
+    MANUAL_END: 'Игра завершена вручную',
+    ABANDONED: 'Игра прервана'
+  };
+
+  return labels[reason];
 }
