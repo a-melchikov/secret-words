@@ -16,6 +16,7 @@ export type ApiErrorCode =
   | 'MAX_GUESSES_REACHED'
   | 'GAME_NOT_STARTED'
   | 'GAME_ALREADY_FINISHED'
+  | 'CHAT_FORBIDDEN'
   | 'VALIDATION_ERROR';
 
 export interface ApiErrorResponse {

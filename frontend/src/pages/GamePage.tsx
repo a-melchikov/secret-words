@@ -8,6 +8,9 @@ import {
   roomsApi,
   type CardState,
   type CardType,
+  type ChatChannel,
+  type ChatMessage,
+  type GameHistoryResponse,
   type GameResultReason,
   type PlayerSummary,
   type RoomStateResponse,
@@ -25,6 +28,8 @@ type SocketAck<T = unknown> =
   | { ok: true; data?: T }
   | { ok: false; error: SocketErrorPayload };
 
+type GamePanelTab = 'GLOBAL_CHAT' | 'TEAM_CHAT' | 'HISTORY';
+
 export function GamePage(): JSX.Element {
   const { roomCode } = useParams();
   const socketRef = useRef<Socket | null>(null);
@@ -40,6 +45,14 @@ export function GamePage(): JSX.Element {
   const [hintCount, setHintCount] = useState(1);
   const [pendingReveal, setPendingReveal] = useState<CardState | null>(null);
   const [actionMessage, setActionMessage] = useState<string | null>(null);
+  const [activePanelTab, setActivePanelTab] = useState<GamePanelTab>('GLOBAL_CHAT');
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [globalChatText, setGlobalChatText] = useState('');
+  const [teamChatText, setTeamChatText] = useState('');
+  const [history, setHistory] = useState<GameHistoryResponse | null>(null);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const [isHistoryLoading, setIsHistoryLoading] = useState(false);
+  const [historyRefreshKey, setHistoryRefreshKey] = useState(0);
   const session = useMemo(() => {
     if (!storedRoomCode || !playerId || !sessionToken) {
       return null;
@@ -49,6 +62,7 @@ export function GamePage(): JSX.Element {
   }, [playerId, sessionToken, storedRoomCode]);
   const normalizedRoomCode = roomCode?.toUpperCase();
   const isOwnSession = Boolean(session && session.roomCode === normalizedRoomCode);
+  const currentGameId = roomState?.game?.id ?? null;
 
   useEffect(() => {
     if (!session || !isOwnSession) {
@@ -60,6 +74,9 @@ export function GamePage(): JSX.Element {
     socketRef.current = socket;
     setIsLoading(true);
     setError(null);
+    setChatMessages([]);
+    setHistory(null);
+    setHistoryError(null);
 
     socket.on('connect', () => {
       socket.emit('room:join-socket', { roomCode: session.roomCode });
@@ -79,9 +96,17 @@ export function GamePage(): JSX.Element {
     });
     socket.on('game:card-revealed', (payload: { word: string; revealedType: CardType }) => {
       setActionMessage(`Открыто: ${payload.word} — ${cardTypeLabel(payload.revealedType)}`);
+      setHistoryRefreshKey((value) => value + 1);
     });
     socket.on('game:finished', (payload: { winnerTeam: Team; reason: GameResultReason }) => {
       setActionMessage(`Игра завершена: ${teamLabel(payload.winnerTeam)} победила, ${finishReasonLabel(payload.reason)}`);
+      setHistoryRefreshKey((value) => value + 1);
+    });
+    socket.on('chat:message', (message: ChatMessage) => {
+      setChatMessages((messages) =>
+        messages.some((existingMessage) => existingMessage.id === message.id) ? messages : [...messages, message]
+      );
+      setHistoryRefreshKey((value) => value + 1);
     });
 
     roomsApi
@@ -109,6 +134,40 @@ export function GamePage(): JSX.Element {
       }
     };
   }, [isOwnSession, session, setError, setRoomState]);
+
+  useEffect(() => {
+    if (!session || !isOwnSession || !currentGameId || activePanelTab !== 'HISTORY') {
+      return;
+    }
+
+    let isActive = true;
+    setIsHistoryLoading(true);
+    setHistoryError(null);
+
+    roomsApi
+      .getGameHistory(session, currentGameId)
+      .then((response) => {
+        if (isActive) {
+          setHistory(response);
+        }
+      })
+      .catch((caughtError) => {
+        if (!isActive) {
+          return;
+        }
+
+        setHistoryError(caughtError instanceof RoomsApiError ? caughtError.message : 'Не удалось загрузить историю');
+      })
+      .finally(() => {
+        if (isActive) {
+          setIsHistoryLoading(false);
+        }
+      });
+
+    return () => {
+      isActive = false;
+    };
+  }, [activePanelTab, currentGameId, historyRefreshKey, isOwnSession, session]);
 
   if (!session || !isOwnSession) {
     return (
@@ -145,6 +204,7 @@ export function GamePage(): JSX.Element {
   }
 
   const { game } = roomState;
+  const myTeam = roomState.me.team;
   const redPlayers = roomState.players.filter((player) => player.team === 'RED');
   const bluePlayers = roomState.players.filter((player) => player.team === 'BLUE');
   const currentTurn = game.currentTurn;
@@ -209,6 +269,47 @@ export function GamePage(): JSX.Element {
 
   function handleEndTurn(): void {
     emitGameAction<RoomStateResponse>('game:end-turn', {});
+  }
+
+  function handleSendChat(scope: ChatChannel): void {
+    const text = scope === 'GLOBAL' ? globalChatText : teamChatText;
+
+    if (!text.trim()) {
+      setError('Сообщение не должно быть пустым');
+      return;
+    }
+
+    if (!socketRef.current?.connected) {
+      setError('Нет подключения к чату');
+      return;
+    }
+
+    socketRef.current.emit(
+      'chat:send',
+      {
+        scope,
+        text,
+        ...(scope === 'TEAM' ? { team: myTeam } : {})
+      },
+      (ack: SocketAck<ChatMessage>) => {
+        if (!ack.ok) {
+          setError(ack.error.message);
+          return;
+        }
+
+        setError(null);
+
+        if (scope === 'GLOBAL') {
+          setGlobalChatText('');
+        } else {
+          setTeamChatText('');
+        }
+      }
+    );
+  }
+
+  function refreshHistory(): void {
+    setHistoryRefreshKey((value) => value + 1);
   }
 
   return (
@@ -308,6 +409,23 @@ export function GamePage(): JSX.Element {
         </aside>
       </div>
 
+      <GameActivityPanel
+        activeTab={activePanelTab}
+        globalText={globalChatText}
+        history={history}
+        historyError={historyError}
+        isHistoryLoading={isHistoryLoading}
+        messages={chatMessages}
+        me={roomState.me}
+        onGlobalTextChange={setGlobalChatText}
+        onRefreshHistory={refreshHistory}
+        onSendChat={handleSendChat}
+        onTabChange={setActivePanelTab}
+        onTeamTextChange={setTeamChatText}
+        roomStatus={roomState.room.status}
+        teamText={teamChatText}
+      />
+
       {pendingReveal && (
         <div className="modal-backdrop" role="presentation">
           <div className="modal-panel" role="dialog" aria-modal="true">
@@ -321,6 +439,246 @@ export function GamePage(): JSX.Element {
               </button>
             </div>
           </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function GameActivityPanel({
+  activeTab,
+  globalText,
+  history,
+  historyError,
+  isHistoryLoading,
+  messages,
+  me,
+  onGlobalTextChange,
+  onRefreshHistory,
+  onSendChat,
+  onTabChange,
+  onTeamTextChange,
+  roomStatus,
+  teamText
+}: {
+  activeTab: GamePanelTab;
+  globalText: string;
+  history: GameHistoryResponse | null;
+  historyError: string | null;
+  isHistoryLoading: boolean;
+  messages: ChatMessage[];
+  me: PlayerSummary;
+  onGlobalTextChange: (text: string) => void;
+  onRefreshHistory: () => void;
+  onSendChat: (scope: ChatChannel) => void;
+  onTabChange: (tab: GamePanelTab) => void;
+  onTeamTextChange: (text: string) => void;
+  roomStatus: RoomStateResponse['room']['status'];
+  teamText: string;
+}): JSX.Element {
+  const globalMessages = messages.filter((message) => message.scope === 'GLOBAL');
+  const teamMessages = messages.filter((message) => message.scope === 'TEAM' && message.team === me.team);
+  const teamChatDisabledReason = getTeamChatDisabledReason(me, roomStatus);
+
+  return (
+    <section className="activity-panel">
+      <div className="panel-tabs" role="tablist" aria-label="Чат и история">
+        <button
+          className={`panel-tab ${activeTab === 'GLOBAL_CHAT' ? 'active' : ''}`}
+          type="button"
+          onClick={() => onTabChange('GLOBAL_CHAT')}
+        >
+          Общий чат
+        </button>
+        <button
+          className={`panel-tab ${activeTab === 'TEAM_CHAT' ? 'active' : ''}`}
+          type="button"
+          onClick={() => onTabChange('TEAM_CHAT')}
+        >
+          Командный чат
+        </button>
+        <button
+          className={`panel-tab ${activeTab === 'HISTORY' ? 'active' : ''}`}
+          type="button"
+          onClick={() => onTabChange('HISTORY')}
+        >
+          История
+        </button>
+      </div>
+
+      {activeTab === 'GLOBAL_CHAT' && (
+        <GlobalChat
+          messages={globalMessages}
+          onSend={() => onSendChat('GLOBAL')}
+          onTextChange={onGlobalTextChange}
+          text={globalText}
+        />
+      )}
+      {activeTab === 'TEAM_CHAT' && (
+        <TeamChat
+          disabledReason={teamChatDisabledReason}
+          messages={teamMessages}
+          onSend={() => onSendChat('TEAM')}
+          onTextChange={onTeamTextChange}
+          team={me.team}
+          text={teamText}
+        />
+      )}
+      {activeTab === 'HISTORY' && (
+        <HistoryPanel
+          history={history}
+          isLoading={isHistoryLoading}
+          error={historyError}
+          onRefresh={onRefreshHistory}
+        />
+      )}
+    </section>
+  );
+}
+
+function GlobalChat({
+  messages,
+  onSend,
+  onTextChange,
+  text
+}: {
+  messages: ChatMessage[];
+  onSend: () => void;
+  onTextChange: (text: string) => void;
+  text: string;
+}): JSX.Element {
+  return (
+    <section className="chat-panel">
+      <ChatMessages emptyText="В общем чате пока тихо." messages={messages} />
+      <ChatForm onSend={onSend} onTextChange={onTextChange} placeholder="Сообщение всем" text={text} />
+    </section>
+  );
+}
+
+function TeamChat({
+  disabledReason,
+  messages,
+  onSend,
+  onTextChange,
+  team,
+  text
+}: {
+  disabledReason: string | null;
+  messages: ChatMessage[];
+  onSend: () => void;
+  onTextChange: (text: string) => void;
+  team: Team | null;
+  text: string;
+}): JSX.Element {
+  return (
+    <section className="chat-panel">
+      <div className="chat-caption">{team ? teamLabel(team) : 'Командный чат'}</div>
+      <ChatMessages emptyText="В командном чате пока нет сообщений." messages={messages} />
+      {disabledReason && <p className="empty-text">{disabledReason}</p>}
+      <ChatForm
+        disabled={Boolean(disabledReason)}
+        onSend={onSend}
+        onTextChange={onTextChange}
+        placeholder="Сообщение команде"
+        text={text}
+      />
+    </section>
+  );
+}
+
+function ChatMessages({ emptyText, messages }: { emptyText: string; messages: ChatMessage[] }): JSX.Element {
+  if (messages.length === 0) {
+    return <p className="empty-text">{emptyText}</p>;
+  }
+
+  return (
+    <div className="chat-messages" aria-live="polite">
+      {messages.map((message) => (
+        <article className="chat-message" key={message.id}>
+          <header>
+            <strong>{message.displayName}</strong>
+            <time dateTime={message.createdAt}>{formatTime(message.createdAt)}</time>
+          </header>
+          <p>{message.text}</p>
+        </article>
+      ))}
+    </div>
+  );
+}
+
+function ChatForm({
+  disabled = false,
+  onSend,
+  onTextChange,
+  placeholder,
+  text
+}: {
+  disabled?: boolean;
+  onSend: () => void;
+  onTextChange: (text: string) => void;
+  placeholder: string;
+  text: string;
+}): JSX.Element {
+  function handleSubmit(event: FormEvent<HTMLFormElement>): void {
+    event.preventDefault();
+    onSend();
+  }
+
+  return (
+    <form className="chat-form" onSubmit={handleSubmit}>
+      <input
+        disabled={disabled}
+        maxLength={1000}
+        value={text}
+        onChange={(event) => onTextChange(event.target.value)}
+        placeholder={placeholder}
+      />
+      <button className="button primary compact" disabled={disabled || !text.trim()} type="submit">
+        Отправить
+      </button>
+    </form>
+  );
+}
+
+function HistoryPanel({
+  error,
+  history,
+  isLoading,
+  onRefresh
+}: {
+  error: string | null;
+  history: GameHistoryResponse | null;
+  isLoading: boolean;
+  onRefresh: () => void;
+}): JSX.Element {
+  return (
+    <section className="history-panel">
+      <div className="history-header">
+        <h2>История партии</h2>
+        <button className="button compact" type="button" onClick={onRefresh}>
+          Обновить
+        </button>
+      </div>
+      {isLoading && <p className="empty-text">Загружаем историю...</p>}
+      {error && <p className="error-text">{error}</p>}
+      {!isLoading && !error && history?.events.length === 0 && <p className="empty-text">История пока пустая.</p>}
+      {!isLoading && !error && history && history.events.length > 0 && (
+        <ol className="history-list">
+          {history.events.map((event) => (
+            <li key={`${event.type}-${event.createdAt}-${event.text}`}>
+              <time dateTime={event.createdAt}>{formatTime(event.createdAt)}</time>
+              <span>{event.text}</span>
+            </li>
+          ))}
+        </ol>
+      )}
+      {!isLoading && !error && history?.finalBoard && (
+        <div className="final-board">
+          {history.finalBoard.map((card) => (
+            <span className={`final-card card-${card.cardType.toLowerCase()}`} key={card.id}>
+              {card.word}
+            </span>
+          ))}
         </div>
       )}
     </section>
@@ -412,6 +770,18 @@ function roleLabel(player: PlayerSummary): string {
   return player.isHost ? 'host, игрок' : 'игрок';
 }
 
+function getTeamChatDisabledReason(player: PlayerSummary, roomStatus: RoomStateResponse['room']['status']): string | null {
+  if (!player.team || player.role === 'SPECTATOR') {
+    return 'Командный чат доступен только игрокам команды.';
+  }
+
+  if (roomStatus === 'IN_PROGRESS' && player.role === 'SPYMASTER') {
+    return 'Капитан во время игры может читать командный чат, но не писать в него.';
+  }
+
+  return null;
+}
+
 function cardTypeLabel(cardType: CardType): string {
   const labels: Record<CardType, string> = {
     RED: 'красная',
@@ -432,4 +802,11 @@ function finishReasonLabel(reason: GameResultReason): string {
   };
 
   return labels[reason];
+}
+
+function formatTime(dateTime: string): string {
+  return new Intl.DateTimeFormat('ru-RU', {
+    hour: '2-digit',
+    minute: '2-digit'
+  }).format(new Date(dateTime));
 }

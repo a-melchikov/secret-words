@@ -9,8 +9,10 @@ import {
   WebSocketGateway,
   WebSocketServer
 } from '@nestjs/websockets';
-import { DictionaryDifficulty, Team } from '@prisma/client';
+import { ChatChannel, DictionaryDifficulty, Team } from '@prisma/client';
 import { Server, Socket } from 'socket.io';
+import { ChatService } from '../chat/chat.service';
+import type { ChatMessageResponse } from '../chat/chat.types';
 import { ApiError, type ApiErrorResponse } from '../common/errors/api-error';
 import { GameService } from '../game/game.service';
 import { PlayerSessionService } from '../players/player-session.service';
@@ -26,6 +28,7 @@ const GAME_EVENT_CARD_REVEALED = 'game:card-revealed';
 const GAME_EVENT_TURN_ENDED = 'game:turn-ended';
 const GAME_EVENT_FINISHED = 'game:finished';
 const GAME_EVENT_ERROR = 'game:error';
+const CHAT_EVENT_MESSAGE = 'chat:message';
 const SOCKET_EVENT_ERROR = 'error';
 
 @WebSocketGateway({
@@ -38,6 +41,7 @@ export class LobbyGateway implements OnGatewayInit, OnGatewayConnection, OnGatew
   private server!: Server;
 
   constructor(
+    private readonly chatService: ChatService,
     private readonly gameService: GameService,
     private readonly playerSessionService: PlayerSessionService,
     private readonly presenceService: PresenceService,
@@ -260,6 +264,26 @@ export class LobbyGateway implements OnGatewayInit, OnGatewayConnection, OnGatew
     });
   }
 
+  @SubscribeMessage('chat:send')
+  async sendChatMessage(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() payload: unknown
+  ): Promise<SocketAck<ChatMessageResponse>> {
+    return this.runAction(client, async (session) => {
+      const scope = this.readChatScope(payload);
+      const text = this.readString(payload, 'text');
+      const team = scope === ChatChannel.TEAM ? this.readTeam(payload, 'team') : null;
+      const message = await this.chatService.sendMessage(session.roomCode, session.playerId, {
+        scope,
+        team,
+        text
+      });
+
+      await this.broadcastChatMessage(session.roomCode, message);
+      return message;
+    });
+  }
+
   private async runAction<T>(
     client: Socket,
     action: (session: SocketClientData) => Promise<T>
@@ -429,6 +453,38 @@ export class LobbyGateway implements OnGatewayInit, OnGatewayConnection, OnGatew
     }
 
     throw new ApiError(HttpStatus.BAD_REQUEST, 'VALIDATION_ERROR', 'Неизвестная сложность', { field: 'difficulty' });
+  }
+
+  private readChatScope(payload: unknown): ChatChannel {
+    const value = this.readString(payload, 'scope');
+
+    if (value === ChatChannel.GLOBAL || value === ChatChannel.TEAM) {
+      return value;
+    }
+
+    throw new ApiError(HttpStatus.BAD_REQUEST, 'VALIDATION_ERROR', 'Неизвестный чат', { field: 'scope' });
+  }
+
+  private async broadcastChatMessage(roomCode: string, message: ChatMessageResponse): Promise<void> {
+    if (message.scope === ChatChannel.GLOBAL) {
+      this.server.to(this.roomName(roomCode)).emit(CHAT_EVENT_MESSAGE, message);
+      return;
+    }
+
+    if (!message.team) {
+      return;
+    }
+
+    const recipientPlayerIds = await this.chatService.getTeamRecipientPlayerIds(roomCode, message.team);
+    const sockets = await this.server.in(this.roomName(roomCode)).fetchSockets();
+
+    for (const roomSocket of sockets) {
+      const data = roomSocket.data as Partial<SocketClientData>;
+
+      if (data.playerId && recipientPlayerIds.has(data.playerId)) {
+        roomSocket.emit(CHAT_EVENT_MESSAGE, message);
+      }
+    }
   }
 
   private isRecord(value: unknown): value is Record<string, unknown> {

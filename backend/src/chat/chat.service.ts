@@ -1,0 +1,142 @@
+import { HttpStatus, Injectable } from '@nestjs/common';
+import { ChatChannel, GameEventType, PlayerRole, RoomStatus, Team, type Player, type Room } from '@prisma/client';
+import { ApiError } from '../common/errors/api-error';
+import { PrismaService } from '../prisma/prisma.service';
+import type { ChatMessageResponse, SendChatMessageInput } from './chat.types';
+
+const MAX_CHAT_TEXT_LENGTH = 1000;
+
+@Injectable()
+export class ChatService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  async sendMessage(roomCode: string, playerId: string, input: SendChatMessageInput): Promise<ChatMessageResponse> {
+    const room = await this.prisma.room.findUnique({
+      where: { code: roomCode.trim().toUpperCase() },
+      include: {
+        players: true
+      }
+    });
+
+    if (!room) {
+      throw new ApiError(HttpStatus.NOT_FOUND, 'ROOM_NOT_FOUND', 'Комната не найдена');
+    }
+
+    const player = room.players.find((item) => item.id === playerId);
+
+    if (!player) {
+      throw new ApiError(HttpStatus.NOT_FOUND, 'PLAYER_NOT_FOUND', 'Игрок не найден');
+    }
+
+    const text = this.cleanText(input.text);
+    const team = this.validateScope(room, player, input);
+
+    const message = await this.prisma.$transaction(async (tx) => {
+      const createdMessage = await tx.chatMessage.create({
+        data: {
+          roomId: room.id,
+          gameId: room.currentGameId,
+          playerId: player.id,
+          scope: input.scope,
+          team,
+          text
+        },
+        include: {
+          player: true
+        }
+      });
+
+      await tx.gameEvent.create({
+        data: {
+          roomId: room.id,
+          gameId: room.currentGameId,
+          playerId: player.id,
+          type: GameEventType.CHAT_MESSAGE_SENT,
+          payload: {
+            scope: input.scope,
+            team,
+            text
+          }
+        }
+      });
+
+      return createdMessage;
+    });
+
+    return {
+      id: message.id,
+      scope: message.scope,
+      team: message.team,
+      playerId: message.playerId,
+      displayName: message.player.displayName,
+      text: message.text,
+      createdAt: message.createdAt.toISOString()
+    };
+  }
+
+  async getTeamRecipientPlayerIds(roomCode: string, team: Team): Promise<Set<string>> {
+    const players = await this.prisma.player.findMany({
+      where: {
+        room: {
+          code: roomCode.trim().toUpperCase()
+        },
+        team,
+        role: {
+          in: [PlayerRole.PLAYER, PlayerRole.SPYMASTER]
+        }
+      },
+      select: {
+        id: true
+      }
+    });
+
+    return new Set(players.map((player) => player.id));
+  }
+
+  private cleanText(text: string): string {
+    const normalizedText = text.trim();
+
+    if (normalizedText.length === 0) {
+      throw new ApiError(HttpStatus.BAD_REQUEST, 'VALIDATION_ERROR', 'Сообщение не должно быть пустым', {
+        field: 'text'
+      });
+    }
+
+    if (normalizedText.length > MAX_CHAT_TEXT_LENGTH) {
+      throw new ApiError(HttpStatus.BAD_REQUEST, 'VALIDATION_ERROR', 'Сообщение слишком длинное', {
+        field: 'text',
+        maxLength: MAX_CHAT_TEXT_LENGTH
+      });
+    }
+
+    return normalizedText;
+  }
+
+  private validateScope(room: Room, player: Player, input: SendChatMessageInput): Team | null {
+    if (input.scope === ChatChannel.GLOBAL) {
+      return null;
+    }
+
+    if (input.scope !== ChatChannel.TEAM) {
+      throw new ApiError(HttpStatus.BAD_REQUEST, 'VALIDATION_ERROR', 'Неизвестный чат', { field: 'scope' });
+    }
+
+    if (!input.team) {
+      throw new ApiError(HttpStatus.BAD_REQUEST, 'VALIDATION_ERROR', 'Выберите командный чат', { field: 'team' });
+    }
+
+    if (player.role === PlayerRole.SPECTATOR || player.team !== input.team) {
+      throw new ApiError(HttpStatus.FORBIDDEN, 'CHAT_FORBIDDEN', 'Командный чат доступен только своей команде');
+    }
+
+    if (room.status === RoomStatus.IN_PROGRESS && player.role === PlayerRole.SPYMASTER) {
+      throw new ApiError(
+        HttpStatus.FORBIDDEN,
+        'CHAT_FORBIDDEN',
+        'Капитан не может писать в командный чат во время игры'
+      );
+    }
+
+    return input.team;
+  }
+}

@@ -12,6 +12,24 @@ export type CardType = 'RED' | 'BLUE' | 'NEUTRAL' | 'ASSASSIN';
 export type TurnPhase = 'WAITING_FOR_GUESSER' | 'WAITING_FOR_HINT' | 'GUESSING' | 'ENDED';
 export type DictionaryDifficulty = 'EASY' | 'MEDIUM' | 'HARD';
 export type GameResultReason = 'ALL_TEAM_CARDS_REVEALED' | 'ASSASSIN_REVEALED' | 'MANUAL_END' | 'ABANDONED';
+export type ChatChannel = 'GLOBAL' | 'TEAM';
+export type GameEventType =
+  | 'ROOM_CREATED'
+  | 'PLAYER_JOINED'
+  | 'PLAYER_DISCONNECTED'
+  | 'PLAYER_RECONNECTED'
+  | 'PLAYER_READY_CHANGED'
+  | 'TEAM_CHANGED'
+  | 'SPYMASTER_SELECTED'
+  | 'HOST_CHANGED'
+  | 'GAME_STARTED'
+  | 'GUESSER_SELECTED'
+  | 'HINT_GIVEN'
+  | 'CARD_REVEAL_REQUESTED'
+  | 'CARD_REVEALED'
+  | 'TURN_ENDED'
+  | 'CHAT_MESSAGE_SENT'
+  | 'GAME_FINISHED';
 
 export interface RoomSummary {
   id: string;
@@ -92,6 +110,38 @@ export interface CardState {
   cardType?: CardType;
 }
 
+export interface ChatMessage {
+  id: string;
+  scope: ChatChannel;
+  team: Team | null;
+  playerId: string;
+  displayName: string;
+  text: string;
+  createdAt: string;
+}
+
+export interface HistoryEvent {
+  type: GameEventType;
+  text: string;
+  createdAt: string;
+}
+
+export interface FinalBoardCard {
+  id: string;
+  position: number;
+  word: string;
+  cardType: CardType;
+  revealed: boolean;
+}
+
+export interface GameHistoryResponse {
+  gameId: string;
+  winnerTeam: Team | null;
+  resultReason: GameResultReason | null;
+  events: HistoryEvent[];
+  finalBoard?: FinalBoardCard[];
+}
+
 interface ApiErrorBody {
   code?: string;
   message?: string;
@@ -117,6 +167,7 @@ const apiErrorMessages: Record<string, string> = {
   ROOM_NOT_IN_LOBBY: 'Комната уже не в лобби',
   PLAYER_NOT_FOUND: 'Сессия игрока не найдена',
   PLAYER_NAME_TAKEN: 'Это имя уже занято в комнате',
+  CHAT_FORBIDDEN: 'В этот чат сейчас писать нельзя',
   VALIDATION_ERROR: 'Проверьте заполненные поля'
 };
 
@@ -188,6 +239,12 @@ export const roomsApi = {
   leaveLobby(session: StoredRoomSession) {
     return request<{ ok: true }>(`/rooms/${session.roomCode}/leave-lobby`, {
       method: 'POST',
+      headers: authHeaders(session)
+    });
+  },
+
+  getGameHistory(session: StoredRoomSession, gameId: string) {
+    return request<GameHistoryResponse>(`/games/${gameId}/history`, {
       headers: authHeaders(session)
     });
   }
