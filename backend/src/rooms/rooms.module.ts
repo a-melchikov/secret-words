@@ -1,4 +1,12 @@
 import { Module } from '@nestjs/common';
+import { SecurityModule } from '../common/security/security.module';
+import { PlayersModule } from '../players/players.module';
+import { RoomsController } from './rooms.controller';
+import { RoomsService } from './rooms.service';
 
-@Module({})
+@Module({
+  imports: [PlayersModule, SecurityModule],
+  controllers: [RoomsController],
+  providers: [RoomsService]
+})
 export class RoomsModule {}

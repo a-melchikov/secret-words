@@ -15,6 +15,7 @@ export const router = createBrowserRouter([
       { index: true, element: <HomePage /> },
       { path: 'create', element: <CreateRoomPage /> },
       { path: 'join', element: <JoinRoomPage /> },
+      { path: 'rooms/:roomCode/join', element: <JoinRoomPage /> },
       { path: 'rooms/:roomCode/lobby', element: <LobbyPage /> },
       { path: 'rooms/:roomCode/game', element: <GamePage /> },
       { path: '*', element: <NotFoundPage /> }
