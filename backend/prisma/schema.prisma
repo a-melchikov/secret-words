@@ -14,6 +14,12 @@ enum RoomStatus {
   ABANDONED
 }
 
+enum GameStatus {
+  IN_PROGRESS
+  FINISHED
+  ABANDONED
+}
+
 enum Team {
   RED
   BLUE
@@ -39,7 +45,7 @@ enum TurnPhase {
   ENDED
 }
 
-enum ChatScope {
+enum ChatChannel {
   GLOBAL
   TEAM
 }
@@ -51,7 +57,41 @@ enum GameResultReason {
   ABANDONED
 }
 
-enum Difficulty {
+enum GameEventType {
+  ROOM_CREATED
+  PLAYER_JOINED
+  PLAYER_DISCONNECTED
+  PLAYER_RECONNECTED
+  PLAYER_READY_CHANGED
+  TEAM_CHANGED
+  SPYMASTER_SELECTED
+  HOST_CHANGED
+  GAME_STARTED
+  GUESSER_SELECTED
+  HINT_GIVEN
+  CARD_REVEAL_REQUESTED
+  CARD_REVEALED
+  TURN_ENDED
+  CHAT_MESSAGE_SENT
+  GAME_FINISHED
+}
+
+enum DictionaryCategory {
+  GENERAL
+  ANIMALS
+  PLACES
+  FOOD
+  SPORT
+  CINEMA
+  LITERATURE
+  HISTORY
+  SCIENCE
+  IT
+  MYTHOLOGY
+  BRANDS
+}
+
+enum DictionaryDifficulty {
   EASY
   MEDIUM
   HARD
@@ -60,7 +100,7 @@ enum Difficulty {
 model Room {
   id             String     @id @default(uuid()) @db.Uuid
   code           String     @unique @db.VarChar(6)
-  passwordHash   String
+  passwordHash   String     @db.VarChar(255)
   status         RoomStatus @default(LOBBY)
   hostPlayerId   String?    @db.Uuid
   currentGameId  String?    @db.Uuid
@@ -69,11 +109,16 @@ model Room {
   lastActivityAt DateTime   @default(now())
   version        Int        @default(0)
 
-  players        Player[]
-  games          Game[]
-  chatMessages   ChatMessage[]
-  events         GameEvent[]
+  hostPlayer   Player?       @relation("RoomHost", fields: [hostPlayerId], references: [id], onDelete: SetNull)
+  currentGame  Game?         @relation("RoomCurrentGame", fields: [currentGameId], references: [id], onDelete: SetNull)
+  players      Player[]      @relation("RoomPlayers")
+  games        Game[]        @relation("RoomGames")
+  chatMessages ChatMessage[]
+  events       GameEvent[]
 
+  @@index([code])
+  @@index([hostPlayerId])
+  @@index([currentGameId])
   @@index([status])
   @@index([lastActivityAt])
 }
@@ -87,16 +132,22 @@ model Player {
   role             PlayerRole @default(PLAYER)
   isReady          Boolean    @default(false)
   isOnline         Boolean    @default(false)
-  sessionTokenHash String
+  sessionTokenHash String     @db.VarChar(255)
   disconnectedAt   DateTime?
   createdAt        DateTime   @default(now())
   updatedAt        DateTime   @updatedAt
 
-  room             Room       @relation(fields: [roomId], references: [id], onDelete: Cascade)
-  chatMessages     ChatMessage[]
-  events           GameEvent[]
+  room           Room          @relation("RoomPlayers", fields: [roomId], references: [id], onDelete: Cascade)
+  hostedRooms    Room[]        @relation("RoomHost")
+  revealedCards  Card[]        @relation("CardRevealedBy")
+  spymasterTurns Turn[]        @relation("TurnSpymaster")
+  guesserTurns   Turn[]        @relation("TurnGuesser")
+  chatMessages   ChatMessage[]
+  events         GameEvent[]
 
   @@unique([roomId, displayName])
+  @@index([roomId])
+  @@index([sessionTokenHash])
   @@index([roomId, team])
   @@index([roomId, isOnline])
 }
@@ -104,7 +155,7 @@ model Player {
 model Game {
   id            String            @id @default(uuid()) @db.Uuid
   roomId        String            @db.Uuid
-  status        RoomStatus        @default(IN_PROGRESS)
+  status        GameStatus        @default(IN_PROGRESS)
   boardSize     Int               @default(5)
   currentTeam   Team
   currentTurnId String?           @db.Uuid
@@ -115,13 +166,18 @@ model Game {
   createdAt     DateTime          @default(now())
   updatedAt     DateTime          @updatedAt
 
-  room          Room              @relation(fields: [roomId], references: [id], onDelete: Cascade)
-  cards         Card[]
-  turns         Turn[]
-  chatMessages  ChatMessage[]
-  events        GameEvent[]
+  room            Room          @relation("RoomGames", fields: [roomId], references: [id], onDelete: Cascade)
+  currentForRooms Room[]        @relation("RoomCurrentGame")
+  currentTurn     Turn?         @relation("GameCurrentTurn", fields: [currentTurnId], references: [id], onDelete: SetNull)
+  cards           Card[]
+  turns           Turn[]        @relation("GameTurns")
+  chatMessages    ChatMessage[]
+  events          GameEvent[]
 
+  @@index([roomId])
   @@index([roomId, status])
+  @@index([currentTurnId])
+  @@index([currentTeam])
 }
 
 model Card {
@@ -135,11 +191,14 @@ model Card {
   revealedAt         DateTime?
   createdAt          DateTime  @default(now())
 
-  game               Game      @relation(fields: [gameId], references: [id], onDelete: Cascade)
+  game             Game    @relation(fields: [gameId], references: [id], onDelete: Cascade)
+  revealedByPlayer Player? @relation("CardRevealedBy", fields: [revealedByPlayerId], references: [id], onDelete: SetNull)
 
   @@unique([gameId, position])
+  @@index([gameId])
   @@index([gameId, revealed])
   @@index([gameId, type])
+  @@index([revealedByPlayerId])
 }
 
 model Turn {
@@ -157,75 +216,93 @@ model Turn {
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
 
-  game              Game      @relation(fields: [gameId], references: [id], onDelete: Cascade)
+  game            Game    @relation("GameTurns", fields: [gameId], references: [id], onDelete: Cascade)
+  currentForGames Game[]  @relation("GameCurrentTurn")
+  spymasterPlayer Player  @relation("TurnSpymaster", fields: [spymasterPlayerId], references: [id], onDelete: Restrict)
+  guesserPlayer   Player? @relation("TurnGuesser", fields: [guesserPlayerId], references: [id], onDelete: SetNull)
 
+  @@index([gameId])
   @@index([gameId, phase])
   @@index([gameId, team])
+  @@index([spymasterPlayerId])
+  @@index([guesserPlayerId])
 }
 
 model ChatMessage {
-  id        String    @id @default(uuid()) @db.Uuid
-  roomId    String    @db.Uuid
-  gameId    String?   @db.Uuid
-  playerId  String    @db.Uuid
-  scope     ChatScope
+  id        String      @id @default(uuid()) @db.Uuid
+  roomId    String      @db.Uuid
+  gameId    String?     @db.Uuid
+  playerId  String      @db.Uuid
+  scope     ChatChannel
   team      Team?
-  text      String    @db.VarChar(1000)
-  createdAt DateTime  @default(now())
+  text      String      @db.VarChar(1000)
+  createdAt DateTime    @default(now())
 
-  room      Room      @relation(fields: [roomId], references: [id], onDelete: Cascade)
-  game      Game?     @relation(fields: [gameId], references: [id], onDelete: SetNull)
-  player    Player    @relation(fields: [playerId], references: [id], onDelete: Cascade)
+  room   Room  @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  game   Game? @relation(fields: [gameId], references: [id], onDelete: SetNull)
+  player Player @relation(fields: [playerId], references: [id], onDelete: Cascade)
 
+  @@index([roomId])
   @@index([roomId, createdAt])
+  @@index([gameId])
   @@index([gameId, createdAt])
+  @@index([playerId])
+  @@index([scope, team])
 }
 
 model GameEvent {
-  id        String    @id @default(uuid()) @db.Uuid
-  roomId    String    @db.Uuid
-  gameId    String?   @db.Uuid
-  playerId  String?   @db.Uuid
-  type      String    @db.VarChar(64)
+  id        String        @id @default(uuid()) @db.Uuid
+  roomId    String        @db.Uuid
+  gameId    String?       @db.Uuid
+  playerId  String?       @db.Uuid
+  type      GameEventType
   payload   Json
-  createdAt DateTime  @default(now())
+  createdAt DateTime      @default(now())
 
-  room      Room      @relation(fields: [roomId], references: [id], onDelete: Cascade)
-  game      Game?     @relation(fields: [gameId], references: [id], onDelete: SetNull)
-  player    Player?   @relation(fields: [playerId], references: [id], onDelete: SetNull)
+  room   Room    @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  game   Game?   @relation(fields: [gameId], references: [id], onDelete: SetNull)
+  player Player? @relation(fields: [playerId], references: [id], onDelete: SetNull)
 
+  @@index([roomId])
   @@index([roomId, createdAt])
+  @@index([gameId])
   @@index([gameId, createdAt])
+  @@index([playerId])
   @@index([type])
 }
 
 model Dictionary {
-  id          String           @id @default(uuid()) @db.Uuid
-  code        String           @unique @db.VarChar(64)
-  name        String           @db.VarChar(128)
+  id          String   @id @default(uuid()) @db.Uuid
+  code        String   @unique @db.VarChar(64)
+  name        String   @db.VarChar(128)
   description String?
-  language    String           @default("ru") @db.VarChar(8)
-  enabled     Boolean          @default(true)
-  createdAt   DateTime         @default(now())
-  updatedAt   DateTime         @updatedAt
+  language    String   @default("ru") @db.VarChar(8)
+  enabled     Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
 
-  words       DictionaryWord[]
+  words DictionaryWord[]
+
+  @@index([code])
+  @@index([language, enabled])
 }
 
 model DictionaryWord {
-  id             String     @id @default(uuid()) @db.Uuid
-  dictionaryId   String     @db.Uuid
-  word           String     @db.VarChar(64)
-  normalizedWord String     @db.VarChar(64)
-  category       String     @db.VarChar(64)
-  difficulty     Difficulty
-  enabled        Boolean    @default(true)
-  createdAt      DateTime   @default(now())
+  id             String               @id @default(uuid()) @db.Uuid
+  dictionaryId   String               @db.Uuid
+  word           String               @db.VarChar(64)
+  normalizedWord String               @db.VarChar(64)
+  category       DictionaryCategory
+  difficulty     DictionaryDifficulty
+  enabled        Boolean              @default(true)
+  createdAt      DateTime             @default(now())
 
-  dictionary     Dictionary @relation(fields: [dictionaryId], references: [id], onDelete: Cascade)
+  dictionary Dictionary @relation(fields: [dictionaryId], references: [id], onDelete: Cascade)
 
   @@unique([dictionaryId, normalizedWord])
+  @@index([dictionaryId])
+  @@index([dictionaryId, enabled])
   @@index([category])
   @@index([difficulty])
-  @@index([enabled])
+  @@index([category, difficulty, enabled])
 }
