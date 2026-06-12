@@ -10,6 +10,12 @@ enum RoomStatus {
   ABANDONED
 }
 
+enum GameStatus {
+  IN_PROGRESS
+  FINISHED
+  ABANDONED
+}
+
 enum Team {
   RED
   BLUE
@@ -35,11 +41,56 @@ enum TurnPhase {
   ENDED
 }
 
+enum ChatChannel {
+  GLOBAL
+  TEAM
+}
+
 enum GameResultReason {
   ALL_TEAM_CARDS_REVEALED
   ASSASSIN_REVEALED
   MANUAL_END
   ABANDONED
+}
+
+enum GameEventType {
+  ROOM_CREATED
+  PLAYER_JOINED
+  PLAYER_DISCONNECTED
+  PLAYER_RECONNECTED
+  PLAYER_READY_CHANGED
+  TEAM_CHANGED
+  SPYMASTER_SELECTED
+  HOST_CHANGED
+  GAME_STARTED
+  GUESSER_SELECTED
+  HINT_GIVEN
+  CARD_REVEAL_REQUESTED
+  CARD_REVEALED
+  TURN_ENDED
+  CHAT_MESSAGE_SENT
+  GAME_FINISHED
+}
+
+enum DictionaryCategory {
+  GENERAL
+  ANIMALS
+  PLACES
+  FOOD
+  SPORT
+  CINEMA
+  LITERATURE
+  HISTORY
+  SCIENCE
+  IT
+  MYTHOLOGY
+  BRANDS
+}
+
+enum DictionaryDifficulty {
+  EASY
+  MEDIUM
+  HARD
 }
 ```
 
@@ -103,7 +154,7 @@ enum GameResultReason {
 
 - id
 - roomId
-- status
+- status: GameStatus
 - boardSize
 - currentTeam
 - currentTurnId
@@ -164,7 +215,7 @@ enum GameResultReason {
 - roomId
 - gameId nullable
 - playerId
-- scope: GLOBAL | TEAM
+- scope: ChatChannel
 - team nullable
 - text
 - createdAt
@@ -184,7 +235,7 @@ enum GameResultReason {
 - roomId
 - gameId nullable
 - playerId nullable
-- type
+- type: GameEventType
 - payload jsonb
 - createdAt
 
@@ -218,8 +269,8 @@ enum GameResultReason {
 - dictionaryId
 - word
 - normalizedWord
-- category
-- difficulty
+- category: DictionaryCategory
+- difficulty: DictionaryDifficulty
 - enabled
 - createdAt
 
