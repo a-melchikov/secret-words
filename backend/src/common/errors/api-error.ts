@@ -7,6 +7,7 @@ export type ApiErrorCode =
   | 'ROOM_NOT_IN_LOBBY'
   | 'PLAYER_NOT_FOUND'
   | 'PLAYER_NAME_TAKEN'
+  | 'NOT_HOST'
   | 'VALIDATION_ERROR';
 
 export interface ApiErrorResponse {

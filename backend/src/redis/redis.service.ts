@@ -14,14 +14,59 @@ export class RedisService implements OnModuleDestroy {
   }
 
   async ping(): Promise<string> {
-    if (this.client.status === 'wait') {
-      await this.client.connect();
+    await this.connectIfNeeded();
+    return this.client.ping();
+  }
+
+  async get(key: string): Promise<string | null> {
+    await this.connectIfNeeded();
+    return this.client.get(key);
+  }
+
+  async set(key: string, value: string): Promise<void> {
+    await this.connectIfNeeded();
+    await this.client.set(key, value);
+  }
+
+  async del(...keys: string[]): Promise<void> {
+    if (keys.length === 0) {
+      return;
     }
 
-    return this.client.ping();
+    await this.connectIfNeeded();
+    await this.client.del(...keys);
+  }
+
+  async sadd(key: string, ...members: string[]): Promise<void> {
+    if (members.length === 0) {
+      return;
+    }
+
+    await this.connectIfNeeded();
+    await this.client.sadd(key, ...members);
+  }
+
+  async srem(key: string, ...members: string[]): Promise<void> {
+    if (members.length === 0) {
+      return;
+    }
+
+    await this.connectIfNeeded();
+    await this.client.srem(key, ...members);
+  }
+
+  async scard(key: string): Promise<number> {
+    await this.connectIfNeeded();
+    return this.client.scard(key);
   }
 
   async onModuleDestroy(): Promise<void> {
     this.client.disconnect();
+  }
+
+  private async connectIfNeeded(): Promise<void> {
+    if (this.client.status === 'wait') {
+      await this.client.connect();
+    }
   }
 }

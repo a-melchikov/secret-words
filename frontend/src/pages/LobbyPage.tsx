@@ -1,17 +1,56 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
+import type { Socket } from 'socket.io-client';
 import { useAppStore } from '../app/store';
-import { RoomsApiError, roomsApi, type RoomStateResponse } from '../shared/api/rooms';
+import { useLobbyStore } from '../features/lobby/lobby-store';
+import {
+  RoomsApiError,
+  roomsApi,
+  type PlayerSummary,
+  type RoomStateResponse,
+  type Team
+} from '../shared/api/rooms';
+import { createSocketClient } from '../shared/socket/socket-client';
+
+interface SocketErrorPayload {
+  code: string;
+  message: string;
+  details?: unknown;
+}
+
+type SocketAck<T = unknown> =
+  | { ok: true; data?: T }
+  | { ok: false; error: SocketErrorPayload };
+
+const teamLabels: Record<Team, string> = {
+  RED: 'Красная команда',
+  BLUE: 'Синяя команда'
+};
+
+const socketStatusLabels = {
+  idle: 'Не подключено',
+  connecting: 'Подключаемся...',
+  connected: 'Онлайн',
+  reconnecting: 'Восстанавливаем соединение...',
+  disconnected: 'Соединение потеряно',
+  'auth-error': 'Ошибка сессии'
+} as const;
 
 export function LobbyPage(): JSX.Element {
   const { roomCode } = useParams();
   const navigate = useNavigate();
+  const socketRef = useRef<Socket | null>(null);
   const storedRoomCode = useAppStore((state) => state.roomCode);
   const playerId = useAppStore((state) => state.playerId);
   const sessionToken = useAppStore((state) => state.sessionToken);
   const clearSession = useAppStore((state) => state.clearSession);
-  const [roomState, setRoomState] = useState<RoomStateResponse | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const roomState = useLobbyStore((state) => state.roomState);
+  const socketStatus = useLobbyStore((state) => state.socketStatus);
+  const error = useLobbyStore((state) => state.error);
+  const setRoomState = useLobbyStore((state) => state.setRoomState);
+  const setSocketStatus = useLobbyStore((state) => state.setSocketStatus);
+  const setError = useLobbyStore((state) => state.setError);
+  const resetLobby = useLobbyStore((state) => state.resetLobby);
   const [isLoading, setIsLoading] = useState(false);
   const [isLeaving, setIsLeaving] = useState(false);
   const session = useMemo(() => {
@@ -21,24 +60,83 @@ export function LobbyPage(): JSX.Element {
 
     return { roomCode: storedRoomCode, playerId, sessionToken };
   }, [playerId, sessionToken, storedRoomCode]);
+  const normalizedRouteRoomCode = roomCode?.toUpperCase();
+  const inviteUrl =
+    typeof window === 'undefined' || !roomState
+      ? ''
+      : `${window.location.origin}/rooms/${roomState.room.code}/join`;
+  const isOwnSession = Boolean(session && session.roomCode === normalizedRouteRoomCode);
 
   useEffect(() => {
-    if (!session || session.roomCode !== roomCode?.toUpperCase()) {
+    if (!session || !isOwnSession) {
+      resetLobby();
       return;
     }
 
+    let isActive = true;
+    const socket = createSocketClient(session);
+    socketRef.current = socket;
     setIsLoading(true);
+    setSocketStatus('connecting');
     setError(null);
 
+    socket.on('connect', () => {
+      setSocketStatus('connected');
+      emitSocketAction(socket, 'room:join-socket', { roomCode: session.roomCode }, setRoomState, setError);
+    });
+    socket.on('disconnect', () => {
+      setSocketStatus('disconnected');
+    });
+    socket.on('connect_error', (connectError) => {
+      setSocketStatus('auth-error');
+      setError(readSocketErrorMessage(connectError));
+    });
+    socket.io.on('reconnect_attempt', () => {
+      setSocketStatus('reconnecting');
+    });
+    socket.io.on('reconnect', () => {
+      setSocketStatus('connected');
+      emitSocketAction(socket, 'room:join-socket', { roomCode: session.roomCode }, setRoomState, setError);
+    });
+    socket.on('room:state', (nextRoomState: RoomStateResponse) => {
+      setRoomState(nextRoomState);
+      setError(null);
+    });
+    socket.on('error', (socketError: SocketErrorPayload) => {
+      setError(socketError.message);
+
+      if (socketError.code === 'PLAYER_NOT_FOUND') {
+        setSocketStatus('auth-error');
+      }
+    });
+
     roomsApi
-      .getMe(session)
-      .then(setRoomState)
+      .reconnect(session)
+      .then((response) => {
+        if (!isActive) {
+          return;
+        }
+
+        setRoomState(response.roomState);
+        socket.connect();
+      })
       .catch((caughtError) => {
-        setRoomState(null);
+        setSocketStatus('auth-error');
         setError(caughtError instanceof RoomsApiError ? caughtError.message : 'Не удалось загрузить лобби');
       })
       .finally(() => setIsLoading(false));
-  }, [roomCode, session]);
+
+    return () => {
+      isActive = false;
+      socket.removeAllListeners();
+      socket.io.removeAllListeners();
+      socket.disconnect();
+
+      if (socketRef.current === socket) {
+        socketRef.current = null;
+      }
+    };
+  }, [isOwnSession, resetLobby, session, setError, setRoomState, setSocketStatus]);
 
   async function handleLeaveLobby(): Promise<void> {
     if (!session) {
@@ -50,6 +148,8 @@ export function LobbyPage(): JSX.Element {
 
     try {
       await roomsApi.leaveLobby(session);
+      socketRef.current?.disconnect();
+      resetLobby();
       clearSession();
       navigate('/');
     } catch (caughtError) {
@@ -59,7 +159,36 @@ export function LobbyPage(): JSX.Element {
     }
   }
 
-  if (!session || session.roomCode !== roomCode?.toUpperCase()) {
+  function handleSetReady(): void {
+    emitCurrentSocketAction('room:set-ready', { ready: !roomState?.me.isReady });
+  }
+
+  function handleChangeTeam(team: Team | null): void {
+    emitCurrentSocketAction('room:change-team', { team });
+  }
+
+  function handleBecomeSpymaster(team: Team): void {
+    emitCurrentSocketAction('room:become-spymaster', { team });
+  }
+
+  function handleSetSpymaster(targetPlayerId: string, team: Team): void {
+    emitCurrentSocketAction('room:set-spymaster', { playerId: targetPlayerId, team });
+  }
+
+  function handleKickPlayer(targetPlayerId: string): void {
+    emitCurrentSocketAction('room:kick-player', { playerId: targetPlayerId });
+  }
+
+  function emitCurrentSocketAction(eventName: string, payload: Record<string, unknown>): void {
+    if (!socketRef.current || socketStatus !== 'connected') {
+      setError('Нет подключения к лобби');
+      return;
+    }
+
+    emitSocketAction(socketRef.current, eventName, payload, setRoomState, setError);
+  }
+
+  if (!session || !isOwnSession) {
     return (
       <section className="page-section">
         <h1>Лобби</h1>
@@ -79,6 +208,7 @@ export function LobbyPage(): JSX.Element {
   return (
     <section className="page-section">
       <h1>Лобби</h1>
+      <div className={`socket-banner socket-${socketStatus}`}>{socketStatusLabels[socketStatus]}</div>
       {isLoading && <p>Загружаем состояние комнаты...</p>}
       {error && <p className="error-text">{error}</p>}
       {roomState && (
@@ -89,22 +219,193 @@ export function LobbyPage(): JSX.Element {
             <span>Вы: {roomState.me.displayName}</span>
           </div>
 
-          <div className="players-list">
-            {roomState.players.map((player) => (
-              <div className="player-row" key={player.id}>
-                <span className={`color-swatch color-${player.color}`} />
-                <span>{player.displayName}</span>
-                <span>{player.isHost ? 'host' : player.role.toLowerCase()}</span>
-                <span>{player.isOnline ? 'online' : 'offline'}</span>
-              </div>
-            ))}
+          <div className="invite-row">
+            <input readOnly value={inviteUrl} />
           </div>
 
-          <button className="button" disabled={isLeaving} type="button" onClick={handleLeaveLobby}>
-            {isLeaving ? 'Выходим...' : 'Выйти из лобби'}
-          </button>
+          <div className="lobby-actions">
+            <button className="button primary" type="button" onClick={handleSetReady}>
+              {roomState.me.isReady ? 'Не готов' : 'Готов'}
+            </button>
+            <button className="button" type="button" onClick={() => handleChangeTeam(null)}>
+              В зрители
+            </button>
+            <button className="button" disabled={isLeaving} type="button" onClick={handleLeaveLobby}>
+              {isLeaving ? 'Выходим...' : 'Выйти из лобби'}
+            </button>
+          </div>
+
+          <div className="lobby-grid">
+            <TeamPanel
+              currentPlayerId={roomState.me.id}
+              isHost={roomState.me.isHost}
+              players={roomState.players.filter((player) => player.team === 'RED' && player.role !== 'SPECTATOR')}
+              team="RED"
+              onBecomeSpymaster={handleBecomeSpymaster}
+              onChangeTeam={handleChangeTeam}
+              onKickPlayer={handleKickPlayer}
+              onSetSpymaster={handleSetSpymaster}
+            />
+            <TeamPanel
+              currentPlayerId={roomState.me.id}
+              isHost={roomState.me.isHost}
+              players={roomState.players.filter((player) => player.team === 'BLUE' && player.role !== 'SPECTATOR')}
+              team="BLUE"
+              onBecomeSpymaster={handleBecomeSpymaster}
+              onChangeTeam={handleChangeTeam}
+              onKickPlayer={handleKickPlayer}
+              onSetSpymaster={handleSetSpymaster}
+            />
+            <SpectatorsPanel
+              currentPlayerId={roomState.me.id}
+              isHost={roomState.me.isHost}
+              players={roomState.players.filter((player) => player.role === 'SPECTATOR' || player.team === null)}
+              onKickPlayer={handleKickPlayer}
+            />
+          </div>
         </>
       )}
     </section>
   );
+}
+
+interface TeamPanelProps {
+  currentPlayerId: string;
+  isHost: boolean;
+  players: PlayerSummary[];
+  team: Team;
+  onBecomeSpymaster: (team: Team) => void;
+  onChangeTeam: (team: Team) => void;
+  onKickPlayer: (playerId: string) => void;
+  onSetSpymaster: (playerId: string, team: Team) => void;
+}
+
+function TeamPanel({
+  currentPlayerId,
+  isHost,
+  players,
+  team,
+  onBecomeSpymaster,
+  onChangeTeam,
+  onKickPlayer,
+  onSetSpymaster
+}: TeamPanelProps): JSX.Element {
+  return (
+    <section className={`team-panel team-${team.toLowerCase()}`}>
+      <div className="team-panel-header">
+        <h2>{teamLabels[team]}</h2>
+        <button className="button" type="button" onClick={() => onChangeTeam(team)}>
+          Выбрать
+        </button>
+      </div>
+      <button className="button" type="button" onClick={() => onBecomeSpymaster(team)}>
+        Стать капитаном
+      </button>
+      <PlayerRows
+        currentPlayerId={currentPlayerId}
+        isHost={isHost}
+        players={players}
+        team={team}
+        onKickPlayer={onKickPlayer}
+        onSetSpymaster={onSetSpymaster}
+      />
+    </section>
+  );
+}
+
+interface SpectatorsPanelProps {
+  currentPlayerId: string;
+  isHost: boolean;
+  players: PlayerSummary[];
+  onKickPlayer: (playerId: string) => void;
+}
+
+function SpectatorsPanel({ currentPlayerId, isHost, players, onKickPlayer }: SpectatorsPanelProps): JSX.Element {
+  return (
+    <section className="team-panel spectators-panel">
+      <div className="team-panel-header">
+        <h2>Зрители</h2>
+      </div>
+      <PlayerRows
+        currentPlayerId={currentPlayerId}
+        isHost={isHost}
+        players={players}
+        team={null}
+        onKickPlayer={onKickPlayer}
+        onSetSpymaster={() => undefined}
+      />
+    </section>
+  );
+}
+
+interface PlayerRowsProps {
+  currentPlayerId: string;
+  isHost: boolean;
+  players: PlayerSummary[];
+  team: Team | null;
+  onKickPlayer: (playerId: string) => void;
+  onSetSpymaster: (playerId: string, team: Team) => void;
+}
+
+function PlayerRows({
+  currentPlayerId,
+  isHost,
+  players,
+  team,
+  onKickPlayer,
+  onSetSpymaster
+}: PlayerRowsProps): JSX.Element {
+  if (players.length === 0) {
+    return <p className="empty-text">Пока пусто</p>;
+  }
+
+  return (
+    <div className="players-list">
+      {players.map((player) => (
+        <div className="player-row lobby-player-row" key={player.id}>
+          <span className={`color-swatch color-${player.color}`} />
+          <span>{player.displayName}</span>
+          <span className="badge">{player.isHost ? 'host' : player.role === 'SPYMASTER' ? 'капитан' : 'игрок'}</span>
+          <span className={`badge ${player.isOnline ? 'badge-online' : 'badge-offline'}`}>
+            {player.isOnline ? 'online' : 'offline'}
+          </span>
+          <span className={`badge ${player.isReady ? 'badge-ready' : ''}`}>{player.isReady ? 'готов' : 'ждёт'}</span>
+          {isHost && team && player.role !== 'SPYMASTER' && (
+            <button className="button compact" type="button" onClick={() => onSetSpymaster(player.id, team)}>
+              Капитан
+            </button>
+          )}
+          {isHost && player.id !== currentPlayerId && (
+            <button className="button compact danger" type="button" onClick={() => onKickPlayer(player.id)}>
+              Удалить
+            </button>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function emitSocketAction(
+  socket: Socket,
+  eventName: string,
+  payload: Record<string, unknown>,
+  setRoomState: (roomState: RoomStateResponse | null) => void,
+  setError: (error: string | null) => void
+): void {
+  socket.emit(eventName, payload, (ack: SocketAck<RoomStateResponse>) => {
+    if (!ack.ok) {
+      setError(ack.error.message);
+      return;
+    }
+
+    if (ack.data) {
+      setRoomState(ack.data);
+      setError(null);
+    }
+  });
+}
+
+function readSocketErrorMessage(error: Error & { data?: SocketErrorPayload }): string {
+  return error.data?.message ?? error.message ?? 'Не удалось подключиться к лобби';
 }

@@ -1,0 +1,336 @@
+import { HttpException, HttpStatus } from '@nestjs/common';
+import {
+  ConnectedSocket,
+  MessageBody,
+  OnGatewayConnection,
+  OnGatewayDisconnect,
+  OnGatewayInit,
+  SubscribeMessage,
+  WebSocketGateway,
+  WebSocketServer
+} from '@nestjs/websockets';
+import { Team } from '@prisma/client';
+import { Server, Socket } from 'socket.io';
+import { ApiError, type ApiErrorResponse } from '../common/errors/api-error';
+import { PlayerSessionService } from '../players/player-session.service';
+import { PresenceService } from '../presence/presence.service';
+import { RoomsService } from '../rooms/rooms.service';
+import type { RoomStateAck, SocketAck, SocketAuthData, SocketClientData, SocketErrorPayload } from './socket.types';
+
+const ROOM_EVENT_STATE = 'room:state';
+const SOCKET_EVENT_ERROR = 'error';
+
+@WebSocketGateway({
+  cors: {
+    origin: true
+  }
+})
+export class LobbyGateway implements OnGatewayInit, OnGatewayConnection, OnGatewayDisconnect {
+  @WebSocketServer()
+  private server!: Server;
+
+  constructor(
+    private readonly playerSessionService: PlayerSessionService,
+    private readonly presenceService: PresenceService,
+    private readonly roomsService: RoomsService
+  ) {}
+
+  afterInit(server: Server): void {
+    server.use(async (client, next) => {
+      try {
+        const auth = this.parseAuth(client.handshake.auth);
+        const session = await this.playerSessionService.authenticate(auth.roomCode, auth.playerId, auth.sessionToken);
+        client.data = {
+          roomCode: session.room.code,
+          playerId: session.player.id
+        } satisfies SocketClientData;
+        next();
+      } catch (error) {
+        const payload = this.toErrorPayload(error);
+        const connectError = new Error(payload.message) as Error & { data?: SocketErrorPayload };
+        connectError.data = payload;
+        next(connectError);
+      }
+    });
+  }
+
+  async handleConnection(client: Socket): Promise<void> {
+    try {
+      const session = this.getClientData(client);
+
+      await client.join(this.roomName(session.roomCode));
+      await client.join(this.playerRoomName(session.playerId));
+      await this.presenceService.markConnected(session.roomCode, session.playerId, client.id);
+      await this.roomsService.markPlayerOnline(session.roomCode, session.playerId);
+      await this.broadcastRoomState(session.roomCode);
+    } catch (error) {
+      this.emitError(client, error);
+      client.disconnect(true);
+    }
+  }
+
+  async handleDisconnect(client: Socket): Promise<void> {
+    const presenceData = await this.presenceService.markDisconnected(client.id);
+
+    if (!presenceData) {
+      return;
+    }
+
+    const isStillOnline = await this.presenceService.isPlayerOnline(presenceData.roomCode, presenceData.playerId);
+
+    if (!isStillOnline) {
+      try {
+        await this.roomsService.markPlayerOffline(presenceData.roomCode, presenceData.playerId);
+      } catch {
+        return;
+      }
+    }
+
+    await this.broadcastRoomState(presenceData.roomCode);
+  }
+
+  @SubscribeMessage('room:join-socket')
+  async joinSocket(@ConnectedSocket() client: Socket, @MessageBody() payload: unknown): Promise<RoomStateAck> {
+    return this.runAction(client, async (session) => {
+      const roomCode = this.readOptionalString(payload, 'roomCode')?.toUpperCase();
+
+      if (roomCode && roomCode !== session.roomCode) {
+        throw new ApiError(HttpStatus.BAD_REQUEST, 'VALIDATION_ERROR', 'Socket подключён к другой комнате');
+      }
+
+      await client.join(this.roomName(session.roomCode));
+      await this.presenceService.markConnected(session.roomCode, session.playerId, client.id);
+      await this.roomsService.markPlayerOnline(session.roomCode, session.playerId);
+      await this.broadcastRoomState(session.roomCode);
+      return this.roomsService.buildRoomStateForPlayer(session.roomCode, session.playerId);
+    });
+  }
+
+  @SubscribeMessage('room:state')
+  async getRoomState(@ConnectedSocket() client: Socket): Promise<RoomStateAck> {
+    return this.runAction(client, (session) =>
+      this.roomsService.buildRoomStateForPlayer(session.roomCode, session.playerId)
+    );
+  }
+
+  @SubscribeMessage('room:set-ready')
+  async setReady(@ConnectedSocket() client: Socket, @MessageBody() payload: unknown): Promise<RoomStateAck> {
+    return this.runAction(client, async (session) => {
+      const ready = this.readBoolean(payload, 'ready');
+      const state = await this.roomsService.setReady(session.roomCode, session.playerId, ready);
+      await this.broadcastRoomState(session.roomCode);
+      return state;
+    });
+  }
+
+  @SubscribeMessage('room:change-team')
+  async changeTeam(@ConnectedSocket() client: Socket, @MessageBody() payload: unknown): Promise<RoomStateAck> {
+    return this.runAction(client, async (session) => {
+      const team = this.readNullableTeam(payload, 'team');
+      const state = await this.roomsService.changeTeam(session.roomCode, session.playerId, team);
+      await this.broadcastRoomState(session.roomCode);
+      return state;
+    });
+  }
+
+  @SubscribeMessage('room:become-spymaster')
+  async becomeSpymaster(@ConnectedSocket() client: Socket, @MessageBody() payload: unknown): Promise<RoomStateAck> {
+    return this.runAction(client, async (session) => {
+      const team = this.readTeam(payload, 'team');
+      const state = await this.roomsService.becomeSpymaster(session.roomCode, session.playerId, team);
+      await this.broadcastRoomState(session.roomCode);
+      return state;
+    });
+  }
+
+  @SubscribeMessage('room:set-spymaster')
+  async setSpymaster(@ConnectedSocket() client: Socket, @MessageBody() payload: unknown): Promise<RoomStateAck> {
+    return this.runAction(client, async (session) => {
+      const team = this.readTeam(payload, 'team');
+      const playerId = this.readString(payload, 'playerId');
+      const state = await this.roomsService.setSpymaster(session.roomCode, session.playerId, playerId, team);
+      await this.broadcastRoomState(session.roomCode);
+      return state;
+    });
+  }
+
+  @SubscribeMessage('room:kick-player')
+  async kickPlayer(@ConnectedSocket() client: Socket, @MessageBody() payload: unknown): Promise<RoomStateAck> {
+    return this.runAction(client, async (session) => {
+      const playerId = this.readString(payload, 'playerId');
+      const state = await this.roomsService.kickPlayer(session.roomCode, session.playerId, playerId);
+      await this.broadcastRoomState(session.roomCode);
+      return state;
+    });
+  }
+
+  private async runAction<T>(
+    client: Socket,
+    action: (session: SocketClientData) => Promise<T>
+  ): Promise<SocketAck<T>> {
+    try {
+      const session = this.getClientData(client);
+      const data = await action(session);
+      return { ok: true, data };
+    } catch (error) {
+      this.emitError(client, error);
+      return {
+        ok: false,
+        error: this.toErrorPayload(error)
+      };
+    }
+  }
+
+  private async broadcastRoomState(roomCode: string): Promise<void> {
+    const sockets = await this.server.in(this.roomName(roomCode)).fetchSockets();
+
+    await Promise.all(
+      sockets.map(async (roomSocket) => {
+        const data = roomSocket.data as Partial<SocketClientData>;
+
+        if (!data.roomCode || !data.playerId) {
+          return;
+        }
+
+        try {
+          const state = await this.roomsService.buildRoomStateForPlayer(data.roomCode, data.playerId);
+          roomSocket.emit(ROOM_EVENT_STATE, state);
+        } catch (error) {
+          roomSocket.emit(SOCKET_EVENT_ERROR, this.toErrorPayload(error));
+          roomSocket.disconnect(true);
+        }
+      })
+    );
+  }
+
+  private parseAuth(auth: unknown): SocketAuthData {
+    if (!this.isRecord(auth)) {
+      throw new ApiError(HttpStatus.UNAUTHORIZED, 'PLAYER_NOT_FOUND', 'Сессия игрока не найдена');
+    }
+
+    const roomCode = this.readString(auth, 'roomCode').toUpperCase();
+    const playerId = this.readString(auth, 'playerId');
+    const sessionToken = this.readString(auth, 'sessionToken');
+
+    return {
+      roomCode,
+      playerId,
+      sessionToken
+    };
+  }
+
+  private getClientData(client: Socket): SocketClientData {
+    const data = client.data as Partial<SocketClientData>;
+
+    if (!data.roomCode || !data.playerId) {
+      throw new ApiError(HttpStatus.UNAUTHORIZED, 'PLAYER_NOT_FOUND', 'Сессия игрока не найдена');
+    }
+
+    return {
+      roomCode: data.roomCode,
+      playerId: data.playerId
+    };
+  }
+
+  private readString(payload: unknown, field: string): string {
+    const value = this.readOptionalString(payload, field);
+
+    if (!value) {
+      throw new ApiError(HttpStatus.BAD_REQUEST, 'VALIDATION_ERROR', 'Некорректные данные события', { field });
+    }
+
+    return value;
+  }
+
+  private readOptionalString(payload: unknown, field: string): string | null {
+    if (!this.isRecord(payload)) {
+      return null;
+    }
+
+    const value = payload[field];
+
+    if (typeof value !== 'string') {
+      return null;
+    }
+
+    const normalizedValue = value.trim();
+    return normalizedValue.length > 0 ? normalizedValue : null;
+  }
+
+  private readBoolean(payload: unknown, field: string): boolean {
+    if (!this.isRecord(payload) || typeof payload[field] !== 'boolean') {
+      throw new ApiError(HttpStatus.BAD_REQUEST, 'VALIDATION_ERROR', 'Некорректные данные события', { field });
+    }
+
+    return payload[field];
+  }
+
+  private readTeam(payload: unknown, field: string): Team {
+    const team = this.readNullableTeam(payload, field);
+
+    if (!team) {
+      throw new ApiError(HttpStatus.BAD_REQUEST, 'VALIDATION_ERROR', 'Выберите команду');
+    }
+
+    return team;
+  }
+
+  private readNullableTeam(payload: unknown, field: string): Team | null {
+    if (!this.isRecord(payload)) {
+      throw new ApiError(HttpStatus.BAD_REQUEST, 'VALIDATION_ERROR', 'Некорректные данные события', { field });
+    }
+
+    const value = payload[field];
+
+    if (value === null) {
+      return null;
+    }
+
+    if (value === Team.RED || value === Team.BLUE) {
+      return value;
+    }
+
+    throw new ApiError(HttpStatus.BAD_REQUEST, 'VALIDATION_ERROR', 'Неизвестная команда', { field });
+  }
+
+  private isRecord(value: unknown): value is Record<string, unknown> {
+    return typeof value === 'object' && value !== null;
+  }
+
+  private emitError(client: Socket, error: unknown): void {
+    client.emit(SOCKET_EVENT_ERROR, this.toErrorPayload(error));
+  }
+
+  private toErrorPayload(error: unknown): SocketErrorPayload {
+    if (error instanceof HttpException) {
+      const response = error.getResponse();
+
+      if (this.isApiErrorResponse(response)) {
+        return response;
+      }
+    }
+
+    return {
+      code: 'VALIDATION_ERROR',
+      message: 'Не удалось выполнить действие',
+      details: {}
+    };
+  }
+
+  private isApiErrorResponse(response: unknown): response is ApiErrorResponse {
+    return (
+      this.isRecord(response) &&
+      typeof response.code === 'string' &&
+      typeof response.message === 'string' &&
+      this.isRecord(response.details)
+    );
+  }
+
+  private roomName(roomCode: string): string {
+    return `room:${roomCode}`;
+  }
+
+  private playerRoomName(playerId: string): string {
+    return `player:${playerId}`;
+  }
+}

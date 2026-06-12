@@ -7,6 +7,7 @@ import { RoomsService } from './rooms.service';
 @Module({
   imports: [PlayersModule, SecurityModule],
   controllers: [RoomsController],
-  providers: [RoomsService]
+  providers: [RoomsService],
+  exports: [RoomsService]
 })
 export class RoomsModule {}

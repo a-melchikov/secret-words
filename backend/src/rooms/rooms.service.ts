@@ -1,5 +1,5 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
-import { GameEventType, Prisma, RoomStatus, type Player, type Room } from '@prisma/client';
+import { GameEventType, PlayerRole, Prisma, RoomStatus, Team, type Player, type Room } from '@prisma/client';
 import { randomInt } from 'node:crypto';
 import { ApiError } from '../common/errors/api-error';
 import { SecretsService } from '../common/security/secrets.service';
@@ -215,7 +215,7 @@ export class RoomsService {
 
     return {
       ok: true,
-      roomState: await this.buildRoomState(room.code, player.id)
+      roomState: await this.buildRoomStateForPlayer(room.code, player.id)
     };
   }
 
@@ -276,18 +276,10 @@ export class RoomsService {
 
   async getMe(code: string, sessionToken: string | undefined, playerId: string | undefined): Promise<RoomStateResponse> {
     const session = await this.authenticateFromHeaders(code, sessionToken, playerId);
-    return this.buildRoomState(session.room.code, session.player.id);
+    return this.buildRoomStateForPlayer(session.room.code, session.player.id);
   }
 
-  private async authenticateFromHeaders(code: string, sessionToken: string | undefined, playerId: string | undefined) {
-    if (!sessionToken || !playerId) {
-      throw new ApiError(HttpStatus.NOT_FOUND, 'PLAYER_NOT_FOUND', 'Игрок не найден');
-    }
-
-    return this.playerSessionService.authenticate(this.cleanRoomCode(code), playerId, sessionToken);
-  }
-
-  private async buildRoomState(code: string, currentPlayerId: string): Promise<RoomStateResponse> {
+  async buildRoomStateForPlayer(code: string, currentPlayerId: string): Promise<RoomStateResponse> {
     const room = await this.prisma.room.findUnique({
       where: { code: this.cleanRoomCode(code) },
       include: {
@@ -312,6 +304,226 @@ export class RoomsService {
       me: this.toPlayerSummary(player, room),
       players: room.players.map((item) => this.toPlayerSummary(item, room))
     };
+  }
+
+  async markPlayerOnline(roomCode: string, playerId: string): Promise<void> {
+    await this.assertPlayerInRoom(roomCode, playerId);
+    await this.prisma.player.update({
+      where: { id: playerId },
+      data: {
+        isOnline: true,
+        disconnectedAt: null
+      }
+    });
+  }
+
+  async markPlayerOffline(roomCode: string, playerId: string): Promise<void> {
+    await this.assertPlayerInRoom(roomCode, playerId);
+    await this.prisma.player.update({
+      where: { id: playerId },
+      data: {
+        isOnline: false,
+        disconnectedAt: new Date()
+      }
+    });
+  }
+
+  async setReady(roomCode: string, playerId: string, ready: boolean): Promise<RoomStateResponse> {
+    const { room } = await this.assertLobbyPlayer(roomCode, playerId);
+
+    await this.prisma.$transaction([
+      this.prisma.player.update({
+        where: { id: playerId },
+        data: { isReady: ready }
+      }),
+      this.prisma.room.update({
+        where: { id: room.id },
+        data: { lastActivityAt: new Date() }
+      }),
+      this.prisma.gameEvent.create({
+        data: {
+          roomId: room.id,
+          playerId,
+          type: GameEventType.PLAYER_READY_CHANGED,
+          payload: { ready }
+        }
+      })
+    ]);
+
+    return this.buildRoomStateForPlayer(room.code, playerId);
+  }
+
+  async changeTeam(roomCode: string, playerId: string, team: Team | null): Promise<RoomStateResponse> {
+    const { room, player } = await this.assertLobbyPlayer(roomCode, playerId);
+    const nextRole =
+      team === null
+        ? PlayerRole.SPECTATOR
+        : player.role === PlayerRole.SPYMASTER && player.team === team
+          ? PlayerRole.SPYMASTER
+          : PlayerRole.PLAYER;
+
+    await this.prisma.$transaction([
+      this.prisma.player.update({
+        where: { id: player.id },
+        data: {
+          team,
+          role: nextRole,
+          isReady: false
+        }
+      }),
+      this.prisma.room.update({
+        where: { id: room.id },
+        data: { lastActivityAt: new Date() }
+      }),
+      this.prisma.gameEvent.create({
+        data: {
+          roomId: room.id,
+          playerId,
+          type: GameEventType.TEAM_CHANGED,
+          payload: { team }
+        }
+      })
+    ]);
+
+    return this.buildRoomStateForPlayer(room.code, playerId);
+  }
+
+  async becomeSpymaster(roomCode: string, playerId: string, team: Team): Promise<RoomStateResponse> {
+    const { room } = await this.assertLobbyPlayer(roomCode, playerId);
+    await this.assertNoSpymasterInTeam(room.id, team, playerId);
+
+    await this.prisma.$transaction([
+      this.prisma.player.update({
+        where: { id: playerId },
+        data: {
+          team,
+          role: PlayerRole.SPYMASTER,
+          isReady: false
+        }
+      }),
+      this.prisma.room.update({
+        where: { id: room.id },
+        data: { lastActivityAt: new Date() }
+      }),
+      this.prisma.gameEvent.create({
+        data: {
+          roomId: room.id,
+          playerId,
+          type: GameEventType.SPYMASTER_SELECTED,
+          payload: { team, selectedBy: playerId }
+        }
+      })
+    ]);
+
+    return this.buildRoomStateForPlayer(room.code, playerId);
+  }
+
+  async setSpymaster(roomCode: string, hostPlayerId: string, targetPlayerId: string, team: Team): Promise<RoomStateResponse> {
+    const { room } = await this.assertHostInLobby(roomCode, hostPlayerId);
+    const targetPlayer = await this.prisma.player.findFirst({
+      where: {
+        id: targetPlayerId,
+        roomId: room.id
+      }
+    });
+
+    if (!targetPlayer) {
+      throw new ApiError(HttpStatus.NOT_FOUND, 'PLAYER_NOT_FOUND', 'Игрок не найден');
+    }
+
+    if (targetPlayer.team !== team) {
+      throw new ApiError(HttpStatus.BAD_REQUEST, 'VALIDATION_ERROR', 'Игрок должен быть в выбранной команде');
+    }
+
+    await this.prisma.$transaction([
+      this.prisma.player.updateMany({
+        where: {
+          roomId: room.id,
+          team,
+          role: PlayerRole.SPYMASTER,
+          id: { not: targetPlayer.id }
+        },
+        data: {
+          role: PlayerRole.PLAYER,
+          isReady: false
+        }
+      }),
+      this.prisma.player.update({
+        where: { id: targetPlayer.id },
+        data: {
+          role: PlayerRole.SPYMASTER,
+          isReady: false
+        }
+      }),
+      this.prisma.room.update({
+        where: { id: room.id },
+        data: { lastActivityAt: new Date() }
+      }),
+      this.prisma.gameEvent.create({
+        data: {
+          roomId: room.id,
+          playerId: hostPlayerId,
+          type: GameEventType.SPYMASTER_SELECTED,
+          payload: {
+            team,
+            playerId: targetPlayer.id,
+            selectedBy: hostPlayerId
+          }
+        }
+      })
+    ]);
+
+    return this.buildRoomStateForPlayer(room.code, hostPlayerId);
+  }
+
+  async kickPlayer(roomCode: string, hostPlayerId: string, targetPlayerId: string): Promise<RoomStateResponse> {
+    const { room } = await this.assertHostInLobby(roomCode, hostPlayerId);
+
+    if (hostPlayerId === targetPlayerId) {
+      throw new ApiError(HttpStatus.BAD_REQUEST, 'VALIDATION_ERROR', 'Host не может удалить себя');
+    }
+
+    const targetPlayer = await this.prisma.player.findFirst({
+      where: {
+        id: targetPlayerId,
+        roomId: room.id
+      }
+    });
+
+    if (!targetPlayer) {
+      throw new ApiError(HttpStatus.NOT_FOUND, 'PLAYER_NOT_FOUND', 'Игрок не найден');
+    }
+
+    await this.prisma.$transaction([
+      this.prisma.player.delete({
+        where: { id: targetPlayer.id }
+      }),
+      this.prisma.room.update({
+        where: { id: room.id },
+        data: { lastActivityAt: new Date() }
+      }),
+      this.prisma.gameEvent.create({
+        data: {
+          roomId: room.id,
+          playerId: hostPlayerId,
+          type: GameEventType.PLAYER_DISCONNECTED,
+          payload: {
+            playerId: targetPlayer.id,
+            reason: 'kick'
+          }
+        }
+      })
+    ]);
+
+    return this.buildRoomStateForPlayer(room.code, hostPlayerId);
+  }
+
+  private async authenticateFromHeaders(code: string, sessionToken: string | undefined, playerId: string | undefined) {
+    if (!sessionToken || !playerId) {
+      throw new ApiError(HttpStatus.NOT_FOUND, 'PLAYER_NOT_FOUND', 'Игрок не найден');
+    }
+
+    return this.playerSessionService.authenticate(this.cleanRoomCode(code), playerId, sessionToken);
   }
 
   private async assertDisplayNameAvailable(roomId: string, displayName: string): Promise<void> {
@@ -398,5 +610,64 @@ export class RoomsService {
     }
 
     return target.length === fields.length && fields.every((field, index) => target[index] === field);
+  }
+
+  private async assertPlayerInRoom(roomCode: string, playerId: string): Promise<{ room: Room; player: Player }> {
+    const room = await this.prisma.room.findUnique({
+      where: { code: this.cleanRoomCode(roomCode) }
+    });
+
+    if (!room) {
+      throw new ApiError(HttpStatus.NOT_FOUND, 'ROOM_NOT_FOUND', 'Комната не найдена');
+    }
+
+    const player = await this.prisma.player.findFirst({
+      where: {
+        id: playerId,
+        roomId: room.id
+      }
+    });
+
+    if (!player) {
+      throw new ApiError(HttpStatus.NOT_FOUND, 'PLAYER_NOT_FOUND', 'Игрок не найден');
+    }
+
+    return { room, player };
+  }
+
+  private async assertLobbyPlayer(roomCode: string, playerId: string): Promise<{ room: Room; player: Player }> {
+    const session = await this.assertPlayerInRoom(roomCode, playerId);
+
+    if (session.room.status !== RoomStatus.LOBBY) {
+      throw new ApiError(HttpStatus.CONFLICT, 'ROOM_NOT_IN_LOBBY', 'Действие доступно только в лобби');
+    }
+
+    return session;
+  }
+
+  private async assertHostInLobby(roomCode: string, playerId: string): Promise<{ room: Room; player: Player }> {
+    const session = await this.assertLobbyPlayer(roomCode, playerId);
+
+    if (session.room.hostPlayerId !== session.player.id) {
+      throw new ApiError(HttpStatus.FORBIDDEN, 'NOT_HOST', 'Действие доступно только host');
+    }
+
+    return session;
+  }
+
+  private async assertNoSpymasterInTeam(roomId: string, team: Team, playerId: string): Promise<void> {
+    const existingSpymaster = await this.prisma.player.findFirst({
+      where: {
+        roomId,
+        team,
+        role: PlayerRole.SPYMASTER,
+        id: { not: playerId }
+      },
+      select: { id: true }
+    });
+
+    if (existingSpymaster) {
+      throw new ApiError(HttpStatus.CONFLICT, 'VALIDATION_ERROR', 'В этой команде уже есть капитан');
+    }
   }
 }
