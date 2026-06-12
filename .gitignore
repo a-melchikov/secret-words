@@ -2,6 +2,7 @@ node_modules/
 dist/
 build/
 coverage/
+*.tsbuildinfo
 .env
 .env.local
 .env.*.local
@@ -12,5 +13,7 @@ coverage/
 npm-debug.log*
 pnpm-debug.log*
 yarn-debug.log*
+frontend/vite.config.js
+frontend/vite.config.d.ts
 postgres_data/
 redis_data/
