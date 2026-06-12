@@ -1,0 +1,231 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum RoomStatus {
+  LOBBY
+  IN_PROGRESS
+  FINISHED
+  ABANDONED
+}
+
+enum Team {
+  RED
+  BLUE
+}
+
+enum PlayerRole {
+  PLAYER
+  SPYMASTER
+  SPECTATOR
+}
+
+enum CardType {
+  RED
+  BLUE
+  NEUTRAL
+  ASSASSIN
+}
+
+enum TurnPhase {
+  WAITING_FOR_GUESSER
+  WAITING_FOR_HINT
+  GUESSING
+  ENDED
+}
+
+enum ChatScope {
+  GLOBAL
+  TEAM
+}
+
+enum GameResultReason {
+  ALL_TEAM_CARDS_REVEALED
+  ASSASSIN_REVEALED
+  MANUAL_END
+  ABANDONED
+}
+
+enum Difficulty {
+  EASY
+  MEDIUM
+  HARD
+}
+
+model Room {
+  id             String     @id @default(uuid()) @db.Uuid
+  code           String     @unique @db.VarChar(6)
+  passwordHash   String
+  status         RoomStatus @default(LOBBY)
+  hostPlayerId   String?    @db.Uuid
+  currentGameId  String?    @db.Uuid
+  createdAt      DateTime   @default(now())
+  updatedAt      DateTime   @updatedAt
+  lastActivityAt DateTime   @default(now())
+  version        Int        @default(0)
+
+  players        Player[]
+  games          Game[]
+  chatMessages   ChatMessage[]
+  events         GameEvent[]
+
+  @@index([status])
+  @@index([lastActivityAt])
+}
+
+model Player {
+  id               String     @id @default(uuid()) @db.Uuid
+  roomId           String     @db.Uuid
+  displayName      String     @db.VarChar(32)
+  color            String     @db.VarChar(32)
+  team             Team?
+  role             PlayerRole @default(PLAYER)
+  isReady          Boolean    @default(false)
+  isOnline         Boolean    @default(false)
+  sessionTokenHash String
+  disconnectedAt   DateTime?
+  createdAt        DateTime   @default(now())
+  updatedAt        DateTime   @updatedAt
+
+  room             Room       @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  chatMessages     ChatMessage[]
+  events           GameEvent[]
+
+  @@unique([roomId, displayName])
+  @@index([roomId, team])
+  @@index([roomId, isOnline])
+}
+
+model Game {
+  id            String            @id @default(uuid()) @db.Uuid
+  roomId        String            @db.Uuid
+  status        RoomStatus        @default(IN_PROGRESS)
+  boardSize     Int               @default(5)
+  currentTeam   Team
+  currentTurnId String?           @db.Uuid
+  winnerTeam    Team?
+  resultReason  GameResultReason?
+  startedAt     DateTime          @default(now())
+  finishedAt    DateTime?
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
+
+  room          Room              @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  cards         Card[]
+  turns         Turn[]
+  chatMessages  ChatMessage[]
+  events        GameEvent[]
+
+  @@index([roomId, status])
+}
+
+model Card {
+  id                 String    @id @default(uuid()) @db.Uuid
+  gameId             String    @db.Uuid
+  position           Int
+  word               String    @db.VarChar(64)
+  type               CardType
+  revealed           Boolean   @default(false)
+  revealedByPlayerId String?   @db.Uuid
+  revealedAt         DateTime?
+  createdAt          DateTime  @default(now())
+
+  game               Game      @relation(fields: [gameId], references: [id], onDelete: Cascade)
+
+  @@unique([gameId, position])
+  @@index([gameId, revealed])
+  @@index([gameId, type])
+}
+
+model Turn {
+  id                String    @id @default(uuid()) @db.Uuid
+  gameId            String    @db.Uuid
+  team              Team
+  phase             TurnPhase @default(WAITING_FOR_GUESSER)
+  spymasterPlayerId String    @db.Uuid
+  guesserPlayerId   String?   @db.Uuid
+  hintWord          String?   @db.VarChar(64)
+  hintCount         Int?
+  guessesMade       Int       @default(0)
+  startedAt         DateTime  @default(now())
+  endedAt           DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  game              Game      @relation(fields: [gameId], references: [id], onDelete: Cascade)
+
+  @@index([gameId, phase])
+  @@index([gameId, team])
+}
+
+model ChatMessage {
+  id        String    @id @default(uuid()) @db.Uuid
+  roomId    String    @db.Uuid
+  gameId    String?   @db.Uuid
+  playerId  String    @db.Uuid
+  scope     ChatScope
+  team      Team?
+  text      String    @db.VarChar(1000)
+  createdAt DateTime  @default(now())
+
+  room      Room      @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  game      Game?     @relation(fields: [gameId], references: [id], onDelete: SetNull)
+  player    Player    @relation(fields: [playerId], references: [id], onDelete: Cascade)
+
+  @@index([roomId, createdAt])
+  @@index([gameId, createdAt])
+}
+
+model GameEvent {
+  id        String    @id @default(uuid()) @db.Uuid
+  roomId    String    @db.Uuid
+  gameId    String?   @db.Uuid
+  playerId  String?   @db.Uuid
+  type      String    @db.VarChar(64)
+  payload   Json
+  createdAt DateTime  @default(now())
+
+  room      Room      @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  game      Game?     @relation(fields: [gameId], references: [id], onDelete: SetNull)
+  player    Player?   @relation(fields: [playerId], references: [id], onDelete: SetNull)
+
+  @@index([roomId, createdAt])
+  @@index([gameId, createdAt])
+  @@index([type])
+}
+
+model Dictionary {
+  id          String           @id @default(uuid()) @db.Uuid
+  code        String           @unique @db.VarChar(64)
+  name        String           @db.VarChar(128)
+  description String?
+  language    String           @default("ru") @db.VarChar(8)
+  enabled     Boolean          @default(true)
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+
+  words       DictionaryWord[]
+}
+
+model DictionaryWord {
+  id             String     @id @default(uuid()) @db.Uuid
+  dictionaryId   String     @db.Uuid
+  word           String     @db.VarChar(64)
+  normalizedWord String     @db.VarChar(64)
+  category       String     @db.VarChar(64)
+  difficulty     Difficulty
+  enabled        Boolean    @default(true)
+  createdAt      DateTime   @default(now())
+
+  dictionary     Dictionary @relation(fields: [dictionaryId], references: [id], onDelete: Cascade)
+
+  @@unique([dictionaryId, normalizedWord])
+  @@index([category])
+  @@index([difficulty])
+  @@index([enabled])
+}
