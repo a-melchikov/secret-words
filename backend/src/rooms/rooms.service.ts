@@ -3,6 +3,7 @@ import { GameEventType, PlayerRole, Prisma, RoomStatus, Team, type Player, type 
 import { randomInt } from 'node:crypto';
 import { ApiError } from '../common/errors/api-error';
 import { SecretsService } from '../common/security/secrets.service';
+import { GameStateService } from '../game/game-state.service';
 import { PlayerSessionService } from '../players/player-session.service';
 import { PrismaService } from '../prisma/prisma.service';
 import type { CreateRoomDto } from './dto/create-room.dto';
@@ -25,7 +26,8 @@ export class RoomsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly playerSessionService: PlayerSessionService,
-    private readonly secretsService: SecretsService
+    private readonly secretsService: SecretsService,
+    private readonly gameStateService: GameStateService
   ) {}
 
   async createRoom(dto: CreateRoomDto): Promise<RoomSessionResponse> {
@@ -280,30 +282,7 @@ export class RoomsService {
   }
 
   async buildRoomStateForPlayer(code: string, currentPlayerId: string): Promise<RoomStateResponse> {
-    const room = await this.prisma.room.findUnique({
-      where: { code: this.cleanRoomCode(code) },
-      include: {
-        players: {
-          orderBy: { createdAt: 'asc' }
-        }
-      }
-    });
-
-    if (!room) {
-      throw new ApiError(HttpStatus.NOT_FOUND, 'ROOM_NOT_FOUND', 'Комната не найдена');
-    }
-
-    const player = room.players.find((item) => item.id === currentPlayerId);
-
-    if (!player) {
-      throw new ApiError(HttpStatus.NOT_FOUND, 'PLAYER_NOT_FOUND', 'Игрок не найден');
-    }
-
-    return {
-      room: this.toRoomSummary(room),
-      me: this.toPlayerSummary(player, room),
-      players: room.players.map((item) => this.toPlayerSummary(item, room))
-    };
+    return this.gameStateService.buildRoomStateForPlayer(code, currentPlayerId);
   }
 
   async markPlayerOnline(roomCode: string, playerId: string): Promise<void> {

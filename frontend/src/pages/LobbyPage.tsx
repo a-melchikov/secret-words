@@ -47,9 +47,11 @@ export function LobbyPage(): JSX.Element {
   const roomState = useLobbyStore((state) => state.roomState);
   const socketStatus = useLobbyStore((state) => state.socketStatus);
   const error = useLobbyStore((state) => state.error);
+  const lastGameStartedAt = useLobbyStore((state) => state.lastGameStartedAt);
   const setRoomState = useLobbyStore((state) => state.setRoomState);
   const setSocketStatus = useLobbyStore((state) => state.setSocketStatus);
   const setError = useLobbyStore((state) => state.setError);
+  const markGameStarted = useLobbyStore((state) => state.markGameStarted);
   const resetLobby = useLobbyStore((state) => state.resetLobby);
   const [isLoading, setIsLoading] = useState(false);
   const [isLeaving, setIsLeaving] = useState(false);
@@ -102,6 +104,9 @@ export function LobbyPage(): JSX.Element {
       setRoomState(nextRoomState);
       setError(null);
     });
+    socket.on('game:started', () => {
+      markGameStarted();
+    });
     socket.on('error', (socketError: SocketErrorPayload) => {
       setError(socketError.message);
 
@@ -136,7 +141,13 @@ export function LobbyPage(): JSX.Element {
         socketRef.current = null;
       }
     };
-  }, [isOwnSession, resetLobby, session, setError, setRoomState, setSocketStatus]);
+  }, [isOwnSession, markGameStarted, resetLobby, session, setError, setRoomState, setSocketStatus]);
+
+  useEffect(() => {
+    if (roomState?.game && normalizedRouteRoomCode) {
+      navigate(`/rooms/${normalizedRouteRoomCode}/game`);
+    }
+  }, [lastGameStartedAt, navigate, normalizedRouteRoomCode, roomState?.game]);
 
   async function handleLeaveLobby(): Promise<void> {
     if (!session) {
@@ -177,6 +188,10 @@ export function LobbyPage(): JSX.Element {
 
   function handleKickPlayer(targetPlayerId: string): void {
     emitCurrentSocketAction('room:kick-player', { playerId: targetPlayerId });
+  }
+
+  function handleStartGame(): void {
+    emitCurrentSocketAction('room:start-game', { dictionaryCodes: ['general'] });
   }
 
   function emitCurrentSocketAction(eventName: string, payload: Record<string, unknown>): void {
@@ -233,6 +248,11 @@ export function LobbyPage(): JSX.Element {
             <button className="button" disabled={isLeaving} type="button" onClick={handleLeaveLobby}>
               {isLeaving ? 'Выходим...' : 'Выйти из лобби'}
             </button>
+            {roomState.me.isHost && (
+              <button className="button primary" type="button" onClick={handleStartGame}>
+                Начать игру
+              </button>
+            )}
           </div>
 
           <div className="lobby-grid">

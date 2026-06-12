@@ -417,6 +417,100 @@ p {
   color: #b42318;
 }
 
+.score-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  color: #374151;
+  font-weight: 800;
+}
+
+.score-row span {
+  padding: 8px 12px;
+  border: 1px solid #d9dde5;
+  border-radius: 8px;
+  background: #ffffff;
+}
+
+.game-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  gap: 20px;
+  align-items: start;
+}
+
+.game-board {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+  width: min(680px, 100%);
+}
+
+.game-card {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 4px;
+  aspect-ratio: 1 / 0.72;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid #d9dde5;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #111827;
+  text-align: center;
+  overflow: hidden;
+}
+
+.game-card span {
+  max-width: 100%;
+  color: inherit;
+  font-size: clamp(12px, 1.8vw, 18px);
+  font-weight: 800;
+  line-height: 1.1;
+  overflow-wrap: anywhere;
+}
+
+.game-card small {
+  color: inherit;
+  font-size: 11px;
+  font-weight: 800;
+  opacity: 0.82;
+}
+
+.card-hidden {
+  background: #ffffff;
+}
+
+.card-red {
+  border-color: #fecaca;
+  background: #fee2e2;
+  color: #7f1d1d;
+}
+
+.card-blue {
+  border-color: #bfdbfe;
+  background: #dbeafe;
+  color: #1e3a8a;
+}
+
+.card-neutral {
+  border-color: #d1d5db;
+  background: #f3f4f6;
+  color: #374151;
+}
+
+.card-assassin {
+  border-color: #111827;
+  background: #111827;
+  color: #ffffff;
+}
+
+.game-sidebar {
+  display: grid;
+  gap: 12px;
+}
+
 @media (max-width: 640px) {
   .topbar {
     align-items: flex-start;
@@ -446,5 +540,21 @@ p {
 
   .lobby-player-row {
     grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .game-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .game-board {
+    gap: 5px;
+  }
+
+  .game-card {
+    padding: 5px;
+  }
+
+  .game-card span {
+    font-size: 11px;
   }
 }

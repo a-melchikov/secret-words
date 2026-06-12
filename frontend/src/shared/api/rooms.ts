@@ -5,8 +5,12 @@ export const PLAYER_COLORS = ['blue', 'green', 'red', 'yellow', 'purple', 'orang
 
 export type PlayerColor = (typeof PLAYER_COLORS)[number];
 export type RoomStatus = 'LOBBY' | 'IN_PROGRESS' | 'FINISHED' | 'ABANDONED';
+export type GameStatus = 'IN_PROGRESS' | 'FINISHED' | 'ABANDONED';
 export type Team = 'RED' | 'BLUE';
 export type PlayerRole = 'PLAYER' | 'SPYMASTER' | 'SPECTATOR';
+export type CardType = 'RED' | 'BLUE' | 'NEUTRAL' | 'ASSASSIN';
+export type TurnPhase = 'WAITING_FOR_GUESSER' | 'WAITING_FOR_HINT' | 'GUESSING' | 'ENDED';
+export type DictionaryDifficulty = 'EASY' | 'MEDIUM' | 'HARD';
 
 export interface RoomSummary {
   id: string;
@@ -42,6 +46,46 @@ export interface RoomStateResponse {
   room: RoomSummary;
   me: PlayerSummary;
   players: PlayerSummary[];
+  game: GameState | null;
+}
+
+export interface GameState {
+  id: string;
+  status: GameStatus;
+  boardSize: number;
+  currentTeam: Team;
+  startedAt: string;
+  score: GameScore;
+  currentTurn: TurnState | null;
+  cards: CardState[];
+}
+
+export interface GameScore {
+  redTotal: number;
+  redRevealed: number;
+  blueTotal: number;
+  blueRevealed: number;
+}
+
+export interface TurnState {
+  id: string;
+  team: Team;
+  phase: TurnPhase;
+  spymasterPlayerId: string;
+  guesserPlayerId: string | null;
+  hintWord: string | null;
+  hintCount: number | null;
+  guessesMade: number;
+}
+
+export interface CardState {
+  id: string;
+  position: number;
+  word: string;
+  revealed: boolean;
+  revealedByPlayerId: string | null;
+  revealedAt: string | null;
+  cardType?: CardType;
 }
 
 interface ApiErrorBody {

@@ -9,15 +9,17 @@ import {
   WebSocketGateway,
   WebSocketServer
 } from '@nestjs/websockets';
-import { Team } from '@prisma/client';
+import { DictionaryDifficulty, Team } from '@prisma/client';
 import { Server, Socket } from 'socket.io';
 import { ApiError, type ApiErrorResponse } from '../common/errors/api-error';
+import { GameService } from '../game/game.service';
 import { PlayerSessionService } from '../players/player-session.service';
 import { PresenceService } from '../presence/presence.service';
 import { RoomsService } from '../rooms/rooms.service';
 import type { RoomStateAck, SocketAck, SocketAuthData, SocketClientData, SocketErrorPayload } from './socket.types';
 
 const ROOM_EVENT_STATE = 'room:state';
+const GAME_EVENT_STARTED = 'game:started';
 const SOCKET_EVENT_ERROR = 'error';
 
 @WebSocketGateway({
@@ -30,6 +32,7 @@ export class LobbyGateway implements OnGatewayInit, OnGatewayConnection, OnGatew
   private server!: Server;
 
   constructor(
+    private readonly gameService: GameService,
     private readonly playerSessionService: PlayerSessionService,
     private readonly presenceService: PresenceService,
     private readonly roomsService: RoomsService
@@ -164,6 +167,29 @@ export class LobbyGateway implements OnGatewayInit, OnGatewayConnection, OnGatew
     });
   }
 
+  @SubscribeMessage('room:start-game')
+  async startGame(@ConnectedSocket() client: Socket, @MessageBody() payload: unknown): Promise<RoomStateAck> {
+    return this.runAction(client, async (session) => {
+      const dictionaryCodes = this.readDictionaryCodes(payload);
+      const difficulty = this.readOptionalDifficulty(payload);
+      const state = await this.gameService.startGame(session.roomCode, session.playerId, {
+        dictionaryCodes,
+        difficulty
+      });
+
+      if (state.game) {
+        this.server.to(this.roomName(session.roomCode)).emit(GAME_EVENT_STARTED, {
+          gameId: state.game.id,
+          boardSize: state.game.boardSize,
+          currentTeam: state.game.currentTeam
+        });
+      }
+
+      await this.broadcastRoomState(session.roomCode);
+      return state;
+    });
+  }
+
   private async runAction<T>(
     client: Socket,
     action: (session: SocketClientData) => Promise<T>
@@ -291,6 +317,40 @@ export class LobbyGateway implements OnGatewayInit, OnGatewayConnection, OnGatew
     }
 
     throw new ApiError(HttpStatus.BAD_REQUEST, 'VALIDATION_ERROR', 'Неизвестная команда', { field });
+  }
+
+  private readDictionaryCodes(payload: unknown): string[] | undefined {
+    if (!this.isRecord(payload) || payload.dictionaryCodes === undefined) {
+      return undefined;
+    }
+
+    if (
+      !Array.isArray(payload.dictionaryCodes) ||
+      payload.dictionaryCodes.length === 0 ||
+      !payload.dictionaryCodes.every((code) => typeof code === 'string' && code.trim().length > 0)
+    ) {
+      throw new ApiError(HttpStatus.BAD_REQUEST, 'VALIDATION_ERROR', 'Некорректный список словарей', {
+        field: 'dictionaryCodes'
+      });
+    }
+
+    return payload.dictionaryCodes.map((code) => code.trim());
+  }
+
+  private readOptionalDifficulty(payload: unknown): DictionaryDifficulty | undefined {
+    if (!this.isRecord(payload) || payload.difficulty === undefined || payload.difficulty === null) {
+      return undefined;
+    }
+
+    if (
+      payload.difficulty === DictionaryDifficulty.EASY ||
+      payload.difficulty === DictionaryDifficulty.MEDIUM ||
+      payload.difficulty === DictionaryDifficulty.HARD
+    ) {
+      return payload.difficulty;
+    }
+
+    throw new ApiError(HttpStatus.BAD_REQUEST, 'VALIDATION_ERROR', 'Неизвестная сложность', { field: 'difficulty' });
   }
 
   private isRecord(value: unknown): value is Record<string, unknown> {
