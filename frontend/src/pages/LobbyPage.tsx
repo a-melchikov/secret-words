@@ -61,6 +61,7 @@ export function LobbyPage(): JSX.Element {
   const [isLoading, setIsLoading] = useState(false);
   const [isLeaving, setIsLeaving] = useState(false);
   const [hostNotice, setHostNotice] = useState<string | null>(null);
+  const [copyStatus, setCopyStatus] = useState<string | null>(null);
   const session = useMemo(() => {
     if (!storedRoomCode || !playerId || !sessionToken) {
       return null;
@@ -88,6 +89,7 @@ export function LobbyPage(): JSX.Element {
     setSocketStatus('connecting');
     setError(null);
     setHostNotice(null);
+    setCopyStatus(null);
 
     socket.on('connect', () => {
       setSocketStatus('connected');
@@ -204,6 +206,19 @@ export function LobbyPage(): JSX.Element {
     emitCurrentSocketAction('room:start-game', { dictionaryCodes: ['general'] });
   }
 
+  async function handleCopyInviteLink(): Promise<void> {
+    if (!inviteUrl) {
+      return;
+    }
+
+    try {
+      await navigator.clipboard.writeText(inviteUrl);
+      setCopyStatus('Ссылка скопирована');
+    } catch {
+      setCopyStatus('Не удалось скопировать ссылку');
+    }
+  }
+
   function emitCurrentSocketAction(eventName: string, payload: Record<string, unknown>): void {
     if (!socketRef.current || socketStatus !== 'connected') {
       setError('Нет подключения к лобби');
@@ -246,8 +261,12 @@ export function LobbyPage(): JSX.Element {
           </div>
 
           <div className="invite-row">
-            <input readOnly value={inviteUrl} />
+            <input aria-label="Ссылка приглашения" readOnly value={inviteUrl} />
+            <button className="button" disabled={!inviteUrl} type="button" onClick={handleCopyInviteLink}>
+              Скопировать ссылку
+            </button>
           </div>
+          {copyStatus && <p className="status-line">{copyStatus}</p>}
 
           <div className="lobby-actions">
             <button className="button primary" type="button" onClick={handleSetReady}>

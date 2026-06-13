@@ -16,6 +16,7 @@ import {
   type RoomStateResponse,
   type Team
 } from '../shared/api/rooms';
+import { playSoundEffect, unlockSoundEffects } from '../shared/lib/sound-effects';
 import { createSocketClient } from '../shared/socket/socket-client';
 import type { SocketStatus } from '../features/lobby/lobby-store';
 
@@ -48,6 +49,7 @@ const socketStatusLabels: Record<SocketStatus, string> = {
 export function GamePage(): JSX.Element {
   const { roomCode } = useParams();
   const socketRef = useRef<Socket | null>(null);
+  const revealAnimationTimerRef = useRef<number | null>(null);
   const storedRoomCode = useAppStore((state) => state.roomCode);
   const playerId = useAppStore((state) => state.playerId);
   const sessionToken = useAppStore((state) => state.sessionToken);
@@ -71,6 +73,7 @@ export function GamePage(): JSX.Element {
   const [isHistoryLoading, setIsHistoryLoading] = useState(false);
   const [historyRefreshKey, setHistoryRefreshKey] = useState(0);
   const [hostNotice, setHostNotice] = useState<string | null>(null);
+  const [recentlyRevealedCardId, setRecentlyRevealedCardId] = useState<string | null>(null);
   const session = useMemo(() => {
     if (!storedRoomCode || !playerId || !sessionToken) {
       return null;
@@ -81,6 +84,25 @@ export function GamePage(): JSX.Element {
   const normalizedRoomCode = roomCode?.toUpperCase();
   const isOwnSession = Boolean(session && session.roomCode === normalizedRoomCode);
   const currentGameId = roomState?.game?.id ?? null;
+
+  useEffect(() => {
+    window.addEventListener('pointerdown', unlockSoundEffects, { once: true });
+    window.addEventListener('keydown', unlockSoundEffects, { once: true });
+
+    return () => {
+      window.removeEventListener('pointerdown', unlockSoundEffects);
+      window.removeEventListener('keydown', unlockSoundEffects);
+    };
+  }, []);
+
+  useEffect(
+    () => () => {
+      if (revealAnimationTimerRef.current !== null) {
+        window.clearTimeout(revealAnimationTimerRef.current);
+      }
+    },
+    []
+  );
 
   useEffect(() => {
     if (!session || !isOwnSession) {
@@ -130,15 +152,32 @@ export function GamePage(): JSX.Element {
     socket.on('game:error', (socketError: SocketErrorPayload) => {
       setError(socketError.message);
     });
-    socket.on('game:card-revealed', (payload: { word: string; revealedType: CardType }) => {
+    socket.on('game:started', () => {
+      playSoundEffect('turn-start');
+    });
+    socket.on('game:turn-ended', () => {
+      playSoundEffect('turn-start');
+    });
+    socket.on('game:card-revealed', (payload: { cardId: string; word: string; revealedType: CardType }) => {
+      playSoundEffect('card-reveal');
       setActionMessage(`Открыто: ${payload.word} — ${cardTypeLabel(payload.revealedType)}`);
+      setRecentlyRevealedCardId(payload.cardId);
+      if (revealAnimationTimerRef.current !== null) {
+        window.clearTimeout(revealAnimationTimerRef.current);
+      }
+      revealAnimationTimerRef.current = window.setTimeout(() => {
+        setRecentlyRevealedCardId(null);
+        revealAnimationTimerRef.current = null;
+      }, 650);
       setHistoryRefreshKey((value) => value + 1);
     });
     socket.on('game:finished', (payload: { winnerTeam: Team; reason: GameResultReason }) => {
+      playSoundEffect('game-finished');
       setActionMessage(`Игра завершена: ${teamLabel(payload.winnerTeam)} победила, ${finishReasonLabel(payload.reason)}`);
       setHistoryRefreshKey((value) => value + 1);
     });
     socket.on('chat:message', (message: ChatMessage) => {
+      playSoundEffect('chat-message');
       setChatMessages((messages) =>
         messages.some((existingMessage) => existingMessage.id === message.id) ? messages : [...messages, message]
       );
@@ -439,6 +478,7 @@ export function GamePage(): JSX.Element {
                 (remainingGuesses ?? 0) > 0
               }
               card={card}
+              isRecentlyRevealed={recentlyRevealedCardId === card.id}
               key={card.id}
               onRequestReveal={handleRequestReveal}
             />
@@ -746,17 +786,21 @@ function HistoryPanel({
 function GameCard({
   canRequestReveal,
   card,
+  isRecentlyRevealed,
   onRequestReveal
 }: {
   canRequestReveal: boolean;
   card: CardState;
+  isRecentlyRevealed: boolean;
   onRequestReveal: (card: CardState) => void;
 }): JSX.Element {
   const typeClass = card.cardType ? `card-${card.cardType.toLowerCase()}` : 'card-hidden';
+  const revealClass = card.revealed ? 'card-revealed' : '';
+  const popClass = isRecentlyRevealed ? 'card-pop' : '';
 
   return (
     <button
-      className={`game-card ${typeClass}`}
+      className={`game-card ${typeClass} ${revealClass} ${popClass}`}
       disabled={!canRequestReveal}
       type="button"
       onClick={() => onRequestReveal(card)}
