@@ -10,11 +10,13 @@ import {
   type CardType,
   type ChatChannel,
   type ChatMessage,
+  type GameScore,
   type GameHistoryResponse,
   type GameResultReason,
   type PlayerSummary,
   type RoomStateResponse,
-  type Team
+  type Team,
+  type TurnState
 } from '../shared/api/rooms';
 import { playSoundEffect, unlockSoundEffects } from '../shared/lib/sound-effects';
 import { createSocketClient } from '../shared/socket/socket-client';
@@ -35,7 +37,7 @@ type SocketAck<T = unknown> =
   | { ok: true; data?: T }
   | { ok: false; error: SocketErrorPayload };
 
-type GamePanelTab = 'GLOBAL_CHAT' | 'TEAM_CHAT' | 'HISTORY';
+type GamePanelTab = 'TEAMS' | 'GLOBAL_CHAT' | 'TEAM_CHAT' | 'HISTORY';
 
 const socketStatusLabels: Record<SocketStatus, string> = {
   idle: 'Не подключено',
@@ -64,7 +66,7 @@ export function GamePage(): JSX.Element {
   const [hintCount, setHintCount] = useState(1);
   const [pendingReveal, setPendingReveal] = useState<CardState | null>(null);
   const [actionMessage, setActionMessage] = useState<string | null>(null);
-  const [activePanelTab, setActivePanelTab] = useState<GamePanelTab>('GLOBAL_CHAT');
+  const [activePanelTab, setActivePanelTab] = useState<GamePanelTab>('TEAMS');
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [globalChatText, setGlobalChatText] = useState('');
   const [teamChatText, setTeamChatText] = useState('');
@@ -306,6 +308,7 @@ export function GamePage(): JSX.Element {
     currentTurn?.hintCount === null || currentTurn?.hintCount === undefined
       ? null
       : Math.max(0, currentTurn.hintCount + 1 - currentTurn.guessesMade);
+  const toastMessage = storeError ?? actionMessage ?? hostNotice;
 
   function emitGameAction<T>(
     eventName: string,
@@ -412,17 +415,19 @@ export function GamePage(): JSX.Element {
   }
 
   return (
-    <section className="page-section">
-      <h1>Игра</h1>
-      <div className={`socket-banner socket-${socketStatus}`}>{socketStatusLabels[socketStatus]}</div>
-      {storeError && <p className="error-text">{storeError}</p>}
-      {actionMessage && <p className="status-message">{actionMessage}</p>}
-      {hostNotice && <p className="status-message">{hostNotice}</p>}
-      <div className="room-meta">
-        <span>Комната: {roomState.room.code}</span>
-        <span>Ход: {teamLabel(game.currentTeam)}</span>
-        <span>Роль: {roleLabel(roomState.me)}</span>
-      </div>
+    <section className="game-shell">
+      <GameTopBar
+        currentTeam={game.currentTeam}
+        me={roomState.me}
+        roomCode={roomState.room.code}
+        score={game.score}
+        socketStatus={socketStatus}
+      />
+      {toastMessage && (
+        <p className={`game-toast ${storeError ? 'game-toast-error' : ''}`} role="status" aria-live="polite">
+          {toastMessage}
+        </p>
+      )}
 
       {needsTeamSelection && (
         <section className="join-team-panel">
@@ -452,75 +457,47 @@ export function GamePage(): JSX.Element {
       )}
 
       {game.status === 'FINISHED' && (
-        <section className="finished-panel">
+        <section className="finished-panel compact-finished-panel">
           <h2>{game.winnerTeam ? `${teamLabel(game.winnerTeam)} победила` : 'Игра завершена'}</h2>
           {game.resultReason && <p>{finishReasonLabel(game.resultReason)}</p>}
         </section>
       )}
 
-      <div className="score-row">
-        <span>Красные: {game.score.redRevealed}/{game.score.redTotal}</span>
-        <span>Синие: {game.score.blueRevealed}/{game.score.blueTotal}</span>
-      </div>
-
-      <section className="turn-panel">
-        <h2>{phaseLabel(currentTurn?.phase ?? 'ENDED')}</h2>
-        {currentTurn?.hintWord && currentTurn.hintCount !== null && (
-          <p>
-            Подсказка: <strong>{currentTurn.hintWord}</strong> {currentTurn.hintCount}. Осталось открытий:{' '}
-            {remainingGuesses ?? 0}
-          </p>
-        )}
-        {isCurrentSpymaster && currentTurn?.phase === 'WAITING_FOR_HINT' && (
-          <form className="hint-form" onSubmit={handleGiveHint}>
-            <input
-              minLength={1}
-              maxLength={64}
-              required
-              value={hintWord}
-              onChange={(event) => setHintWord(event.target.value)}
-              placeholder="Подсказка"
-            />
-            <input
-              min={1}
-              max={25}
-              required
-              type="number"
-              value={hintCount}
-              onChange={(event) => setHintCount(Number(event.target.value))}
-            />
-            <button className="button primary" type="submit">
-              Дать подсказку
-            </button>
-          </form>
-        )}
-        {(isSelectedGuesser || isCurrentSpymaster) && currentTurn?.phase === 'GUESSING' && (
-          <button className="button" type="button" onClick={handleEndTurn}>
-            Завершить ход
-          </button>
-        )}
-      </section>
+      <TurnStatusStrip
+        currentTurn={currentTurn}
+        hintCount={hintCount}
+        hintWord={hintWord}
+        isCurrentSpymaster={isCurrentSpymaster}
+        isSelectedGuesser={isSelectedGuesser}
+        onEndTurn={handleEndTurn}
+        onGiveHint={handleGiveHint}
+        onHintCountChange={setHintCount}
+        onHintWordChange={setHintWord}
+        remainingGuesses={remainingGuesses}
+      />
 
       <div className="game-layout">
-        <div className="game-board" aria-label="Поле 5 на 5">
-          {game.cards.map((card) => (
-            <GameCard
-              canRequestReveal={
-                game.status === 'IN_PROGRESS' &&
-                isSelectedGuesser &&
-                currentTurn?.phase === 'GUESSING' &&
-                !card.revealed &&
-                (remainingGuesses ?? 0) > 0
-              }
-              card={card}
-              isRecentlyRevealed={recentlyRevealedCardId === card.id}
-              key={card.id}
-              onRequestReveal={handleRequestReveal}
-            />
-          ))}
-        </div>
+        <main className="board-zone">
+          <div className="game-board" aria-label="Поле 5 на 5">
+            {game.cards.map((card) => (
+              <GameCard
+                canRequestReveal={
+                  game.status === 'IN_PROGRESS' &&
+                  isSelectedGuesser &&
+                  currentTurn?.phase === 'GUESSING' &&
+                  !card.revealed &&
+                  (remainingGuesses ?? 0) > 0
+                }
+                card={card}
+                isRecentlyRevealed={recentlyRevealedCardId === card.id}
+                key={card.id}
+                onRequestReveal={handleRequestReveal}
+              />
+            ))}
+          </div>
+        </main>
 
-        <aside className="game-sidebar">
+        <aside className="game-side-rail">
           <TeamRoster
             canSelectGuesser={canSelectGuesser}
             canSetSpymaster={roomState.me.isHost}
@@ -539,11 +516,40 @@ export function GamePage(): JSX.Element {
             players={bluePlayers}
             team="BLUE"
           />
+          <GameActivityPanel
+            activeTab={activePanelTab}
+            bluePlayers={bluePlayers}
+            canSelectGuesser={canSelectGuesser}
+            canSetSpymaster={roomState.me.isHost}
+            currentPlayerId={roomState.me.id}
+            globalText={globalChatText}
+            history={history}
+            historyError={historyError}
+            isHistoryLoading={isHistoryLoading}
+            messages={chatMessages}
+            me={roomState.me}
+            onGlobalTextChange={setGlobalChatText}
+            onRefreshHistory={refreshHistory}
+            onSelectGuesser={handleSelectGuesser}
+            onSendChat={handleSendChat}
+            onSetSpymaster={handleSetSpymaster}
+            onTabChange={setActivePanelTab}
+            onTeamTextChange={setTeamChatText}
+            redPlayers={redPlayers}
+            roomStatus={roomState.room.status}
+            showTeamsTab={false}
+            teamText={teamChatText}
+            variant="desktop"
+          />
         </aside>
       </div>
 
       <GameActivityPanel
         activeTab={activePanelTab}
+        bluePlayers={bluePlayers}
+        canSelectGuesser={canSelectGuesser}
+        canSetSpymaster={roomState.me.isHost}
+        currentPlayerId={roomState.me.id}
         globalText={globalChatText}
         history={history}
         historyError={historyError}
@@ -552,11 +558,16 @@ export function GamePage(): JSX.Element {
         me={roomState.me}
         onGlobalTextChange={setGlobalChatText}
         onRefreshHistory={refreshHistory}
+        onSelectGuesser={handleSelectGuesser}
         onSendChat={handleSendChat}
+        onSetSpymaster={handleSetSpymaster}
         onTabChange={setActivePanelTab}
         onTeamTextChange={setTeamChatText}
+        redPlayers={redPlayers}
         roomStatus={roomState.room.status}
+        showTeamsTab
         teamText={teamChatText}
+        variant="mobile"
       />
 
       {pendingReveal && (
@@ -578,8 +589,109 @@ export function GamePage(): JSX.Element {
   );
 }
 
+function GameTopBar({
+  currentTeam,
+  me,
+  roomCode,
+  score,
+  socketStatus
+}: {
+  currentTeam: Team;
+  me: PlayerSummary;
+  roomCode: string;
+  score: GameScore;
+  socketStatus: SocketStatus;
+}): JSX.Element {
+  return (
+    <header className="game-topbar">
+      <div className="game-title-row">
+        <strong className="game-brand">Секретные слова</strong>
+        <span className="game-code">{roomCode}</span>
+        <span className="game-mobile-turn">{shortTeamLabel(currentTeam)} ходят</span>
+      </div>
+      <div className="game-meta-row">
+        <span className="game-desktop-only">Ход: {teamLabel(currentTeam)}</span>
+        <span>Вы: {shortRoleLabel(me)}</span>
+        <span className="score-pill score-red">К {score.redRevealed}/{score.redTotal}</span>
+        <span className="score-pill score-blue">С {score.blueRevealed}/{score.blueTotal}</span>
+        <span className={`connection-dot connection-${socketStatus}`} title={socketStatusLabels[socketStatus]} />
+      </div>
+    </header>
+  );
+}
+
+function TurnStatusStrip({
+  currentTurn,
+  hintCount,
+  hintWord,
+  isCurrentSpymaster,
+  isSelectedGuesser,
+  onEndTurn,
+  onGiveHint,
+  onHintCountChange,
+  onHintWordChange,
+  remainingGuesses
+}: {
+  currentTurn: TurnState | null;
+  hintCount: number;
+  hintWord: string;
+  isCurrentSpymaster: boolean;
+  isSelectedGuesser: boolean;
+  onEndTurn: () => void;
+  onGiveHint: (event: FormEvent<HTMLFormElement>) => void;
+  onHintCountChange: (count: number) => void;
+  onHintWordChange: (word: string) => void;
+  remainingGuesses: number | null;
+}): JSX.Element {
+  return (
+    <section className="turn-strip">
+      <div className="turn-summary">
+        <strong>{phaseLabel(currentTurn?.phase ?? 'ENDED')}</strong>
+        {currentTurn?.hintWord && currentTurn.hintCount !== null && (
+          <span>
+            {currentTurn.hintWord} {currentTurn.hintCount} · осталось {remainingGuesses ?? 0}
+          </span>
+        )}
+      </div>
+      {isCurrentSpymaster && currentTurn?.phase === 'WAITING_FOR_HINT' && (
+        <form className="hint-form" onSubmit={onGiveHint}>
+          <input
+            minLength={1}
+            maxLength={64}
+            required
+            value={hintWord}
+            onChange={(event) => onHintWordChange(event.target.value)}
+            placeholder="Подсказка"
+          />
+          <input
+            min={1}
+            max={25}
+            required
+            type="number"
+            value={hintCount}
+            onChange={(event) => onHintCountChange(Number(event.target.value))}
+            aria-label="Количество"
+          />
+          <button className="button primary compact" type="submit">
+            Дать
+          </button>
+        </form>
+      )}
+      {(isSelectedGuesser || isCurrentSpymaster) && currentTurn?.phase === 'GUESSING' && (
+        <button className="button compact" type="button" onClick={onEndTurn}>
+          Завершить
+        </button>
+      )}
+    </section>
+  );
+}
+
 function GameActivityPanel({
   activeTab,
+  bluePlayers,
+  canSelectGuesser,
+  canSetSpymaster,
+  currentPlayerId,
   globalText,
   history,
   historyError,
@@ -588,13 +700,22 @@ function GameActivityPanel({
   me,
   onGlobalTextChange,
   onRefreshHistory,
+  onSelectGuesser,
   onSendChat,
+  onSetSpymaster,
   onTabChange,
   onTeamTextChange,
+  redPlayers,
   roomStatus,
-  teamText
+  showTeamsTab,
+  teamText,
+  variant
 }: {
   activeTab: GamePanelTab;
+  bluePlayers: PlayerSummary[];
+  canSelectGuesser: boolean;
+  canSetSpymaster: boolean;
+  currentPlayerId: string;
   globalText: string;
   history: GameHistoryResponse | null;
   historyError: string | null;
@@ -603,35 +724,50 @@ function GameActivityPanel({
   me: PlayerSummary;
   onGlobalTextChange: (text: string) => void;
   onRefreshHistory: () => void;
+  onSelectGuesser: (playerId: string) => void;
   onSendChat: (scope: ChatChannel) => void;
+  onSetSpymaster: (playerId: string, team: Team) => void;
   onTabChange: (tab: GamePanelTab) => void;
   onTeamTextChange: (text: string) => void;
+  redPlayers: PlayerSummary[];
   roomStatus: RoomStateResponse['room']['status'];
+  showTeamsTab: boolean;
   teamText: string;
+  variant: 'desktop' | 'mobile';
 }): JSX.Element {
   const globalMessages = messages.filter((message) => message.scope === 'GLOBAL');
   const teamMessages = messages.filter((message) => message.scope === 'TEAM' && message.team === me.team);
   const teamChatDisabledReason = getTeamChatDisabledReason(me, roomStatus);
+  const resolvedActiveTab = !showTeamsTab && activeTab === 'TEAMS' ? 'GLOBAL_CHAT' : activeTab;
 
   return (
-    <section className="activity-panel">
+    <section className={`activity-panel activity-panel-${variant}`}>
       <div className="panel-tabs" role="tablist" aria-label="Чат и история">
+        {showTeamsTab && (
+          <button
+            className={`panel-tab ${resolvedActiveTab === 'TEAMS' ? 'active' : ''}`}
+            type="button"
+            onClick={() => onTabChange('TEAMS')}
+          >
+            Команды
+          </button>
+        )}
         <button
-          className={`panel-tab ${activeTab === 'GLOBAL_CHAT' ? 'active' : ''}`}
+          className={`panel-tab ${resolvedActiveTab === 'GLOBAL_CHAT' ? 'active' : ''}`}
           type="button"
           onClick={() => onTabChange('GLOBAL_CHAT')}
         >
-          Общий чат
+          Чат
         </button>
         <button
-          className={`panel-tab ${activeTab === 'TEAM_CHAT' ? 'active' : ''}`}
+          className={`panel-tab ${resolvedActiveTab === 'TEAM_CHAT' ? 'active' : ''}`}
           type="button"
           onClick={() => onTabChange('TEAM_CHAT')}
         >
-          Командный чат
+          Команда
         </button>
         <button
-          className={`panel-tab ${activeTab === 'HISTORY' ? 'active' : ''}`}
+          className={`panel-tab ${resolvedActiveTab === 'HISTORY' ? 'active' : ''}`}
           type="button"
           onClick={() => onTabChange('HISTORY')}
         >
@@ -639,7 +775,29 @@ function GameActivityPanel({
         </button>
       </div>
 
-      {activeTab === 'GLOBAL_CHAT' && (
+      {resolvedActiveTab === 'TEAMS' && (
+        <div className="mobile-teams-panel">
+          <TeamRoster
+            canSelectGuesser={canSelectGuesser}
+            canSetSpymaster={canSetSpymaster}
+            currentPlayerId={currentPlayerId}
+            onSelectGuesser={onSelectGuesser}
+            onSetSpymaster={onSetSpymaster}
+            players={redPlayers}
+            team="RED"
+          />
+          <TeamRoster
+            canSelectGuesser={canSelectGuesser}
+            canSetSpymaster={canSetSpymaster}
+            currentPlayerId={currentPlayerId}
+            onSelectGuesser={onSelectGuesser}
+            onSetSpymaster={onSetSpymaster}
+            players={bluePlayers}
+            team="BLUE"
+          />
+        </div>
+      )}
+      {resolvedActiveTab === 'GLOBAL_CHAT' && (
         <GlobalChat
           messages={globalMessages}
           onSend={() => onSendChat('GLOBAL')}
@@ -647,7 +805,7 @@ function GameActivityPanel({
           text={globalText}
         />
       )}
-      {activeTab === 'TEAM_CHAT' && (
+      {resolvedActiveTab === 'TEAM_CHAT' && (
         <TeamChat
           disabledReason={teamChatDisabledReason}
           messages={teamMessages}
@@ -657,7 +815,7 @@ function GameActivityPanel({
           text={teamText}
         />
       )}
-      {activeTab === 'HISTORY' && (
+      {resolvedActiveTab === 'HISTORY' && (
         <HistoryPanel
           history={history}
           isLoading={isHistoryLoading}
@@ -864,23 +1022,42 @@ function TeamRoster({
 }): JSX.Element {
   return (
     <section className={`team-panel team-${team.toLowerCase()}`}>
-      <h2>{teamLabel(team)}</h2>
+      <div className="team-panel-title">
+        <h2>{shortTeamLabel(team)}</h2>
+        <span>{players.length}</span>
+      </div>
       <div className="players-list">
         {players.map((player) => (
           <div className="player-row" key={player.id}>
-            <span className={`color-swatch color-${player.color}`} />
-            <span>{player.displayName}</span>
-            <span className="badge">{roleLabel(player)}</span>
-            <span className={`badge ${player.isOnline ? 'badge-online' : 'badge-offline'}`}>
-              {player.isOnline ? 'online' : 'offline'}
+            <span className={`color-swatch color-${player.color}`} title={`Цвет игрока: ${player.color}`} />
+            <span className="player-name" title={player.displayName}>
+              {player.displayName}
+            </span>
+            {player.isHost && (
+              <span className="mini-badge" title="Host">
+                H
+              </span>
+            )}
+            {player.role === 'SPYMASTER' && (
+              <span className="mini-badge" title="Капитан">
+                кап
+              </span>
+            )}
+            {player.id === currentPlayerId && (
+              <span className="mini-badge" title="Это вы">
+                вы
+              </span>
+            )}
+            <span className="presence-wrap" title={player.isOnline ? 'online' : 'offline'}>
+              <span className={`presence-dot ${player.isOnline ? 'presence-online' : 'presence-offline'}`} />
             </span>
             {canSelectGuesser && player.role === 'PLAYER' && player.id !== currentPlayerId && player.isOnline && (
-              <button className="button compact" type="button" onClick={() => onSelectGuesser(player.id)}>
+              <button className="button compact action-chip" type="button" onClick={() => onSelectGuesser(player.id)}>
                 Угадывает
               </button>
             )}
             {canSetSpymaster && player.role !== 'SPYMASTER' && player.isOnline && (
-              <button className="button compact" type="button" onClick={() => onSetSpymaster(player.id, team)}>
+              <button className="button compact action-chip" type="button" onClick={() => onSetSpymaster(player.id, team)}>
                 Капитан
               </button>
             )}
@@ -893,9 +1070,9 @@ function TeamRoster({
 
 function phaseLabel(phase: string): string {
   const labels: Record<string, string> = {
-    WAITING_FOR_GUESSER: 'Капитан выбирает угадывающего',
-    WAITING_FOR_HINT: 'Капитан даёт подсказку',
-    GUESSING: 'Угадывающий открывает карточки',
+    WAITING_FOR_GUESSER: 'Выбор угадывающего',
+    WAITING_FOR_HINT: 'Подсказка капитана',
+    GUESSING: 'Открытие карточек',
     ENDED: 'Ход завершён'
   };
 
@@ -906,16 +1083,15 @@ function teamLabel(team: Team): string {
   return team === 'RED' ? 'Красная команда' : 'Синяя команда';
 }
 
-function roleLabel(player: PlayerSummary): string {
-  if (player.role === 'SPYMASTER') {
-    return player.isHost ? 'host, капитан' : 'капитан';
-  }
+function shortTeamLabel(team: Team): string {
+  return team === 'RED' ? 'Красные' : 'Синие';
+}
 
-  if (player.role === 'SPECTATOR') {
-    return player.isHost ? 'host, зритель' : 'зритель';
-  }
+function shortRoleLabel(player: PlayerSummary): string {
+  const role =
+    player.role === 'SPYMASTER' ? 'капитан' : player.role === 'SPECTATOR' ? 'зритель' : player.team ? 'игрок' : 'без команды';
 
-  return player.isHost ? 'host, игрок' : 'игрок';
+  return player.isHost ? `host · ${role}` : role;
 }
 
 function getTeamChatDisabledReason(player: PlayerSummary, roomStatus: RoomStateResponse['room']['status']): string | null {

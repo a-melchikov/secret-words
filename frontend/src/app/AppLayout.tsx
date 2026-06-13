@@ -1,18 +1,23 @@
-import { NavLink, Outlet } from 'react-router-dom';
+import { NavLink, Outlet, useLocation } from 'react-router-dom';
 
 export function AppLayout(): JSX.Element {
+  const location = useLocation();
+  const isGameRoute = /^\/rooms\/[^/]+\/game$/.test(location.pathname);
+
   return (
-    <div className="app-shell">
-      <header className="topbar">
-        <NavLink className="brand" to="/">
-          Секретные слова
-        </NavLink>
-        <nav className="nav-links" aria-label="Основная навигация">
-          <NavLink to="/create">Создать</NavLink>
-          <NavLink to="/join">Войти</NavLink>
-        </nav>
-      </header>
-      <main className="page">
+    <div className={`app-shell ${isGameRoute ? 'app-shell-game' : ''}`}>
+      {!isGameRoute && (
+        <header className="topbar">
+          <NavLink className="brand" to="/">
+            Секретные слова
+          </NavLink>
+          <nav className="nav-links" aria-label="Основная навигация">
+            <NavLink to="/create">Создать</NavLink>
+            <NavLink to="/join">Войти</NavLink>
+          </nav>
+        </header>
+      )}
+      <main className={`page ${isGameRoute ? 'game-page-root' : ''}`}>
         <Outlet />
       </main>
     </div>
