@@ -2,13 +2,19 @@ import { HttpStatus, Injectable } from '@nestjs/common';
 import { ChatChannel, GameEventType, PlayerRole, RoomStatus, Team, type Player, type Room } from '@prisma/client';
 import { ApiError } from '../common/errors/api-error';
 import { PrismaService } from '../prisma/prisma.service';
+import { RedisService } from '../redis/redis.service';
 import type { ChatMessageResponse, SendChatMessageInput } from './chat.types';
 
 const MAX_CHAT_TEXT_LENGTH = 1000;
+const CHAT_RATE_LIMIT_MAX = 20;
+const CHAT_RATE_LIMIT_WINDOW_SECONDS = 10;
 
 @Injectable()
 export class ChatService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly redisService: RedisService
+  ) {}
 
   async sendMessage(roomCode: string, playerId: string, input: SendChatMessageInput): Promise<ChatMessageResponse> {
     const room = await this.prisma.room.findUnique({
@@ -27,6 +33,8 @@ export class ChatService {
     if (!player) {
       throw new ApiError(HttpStatus.NOT_FOUND, 'PLAYER_NOT_FOUND', 'Игрок не найден');
     }
+
+    await this.assertChatRateLimit(room.code, player.id);
 
     const text = this.cleanText(input.text);
     const team = this.validateScope(room, player, input);
@@ -110,6 +118,17 @@ export class ChatService {
     }
 
     return normalizedText;
+  }
+
+  private async assertChatRateLimit(roomCode: string, playerId: string): Promise<void> {
+    const key = `rate:chat:${roomCode}:${playerId}`;
+    const count = await this.redisService.incrementWithTtl(key, CHAT_RATE_LIMIT_WINDOW_SECONDS);
+
+    if (count > CHAT_RATE_LIMIT_MAX) {
+      throw new ApiError(HttpStatus.TOO_MANY_REQUESTS, 'RATE_LIMITED', 'Слишком много сообщений подряд', {
+        retryAfterSeconds: CHAT_RATE_LIMIT_WINDOW_SECONDS
+      });
+    }
   }
 
   private validateScope(room: Room, player: Player, input: SendChatMessageInput): Team | null {

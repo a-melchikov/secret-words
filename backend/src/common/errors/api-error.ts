@@ -17,6 +17,7 @@ export type ApiErrorCode =
   | 'GAME_NOT_STARTED'
   | 'GAME_ALREADY_FINISHED'
   | 'CHAT_FORBIDDEN'
+  | 'RATE_LIMITED'
   | 'VALIDATION_ERROR';
 
 export interface ApiErrorResponse {

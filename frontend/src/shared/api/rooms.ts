@@ -168,6 +168,7 @@ const apiErrorMessages: Record<string, string> = {
   PLAYER_NOT_FOUND: 'Сессия игрока не найдена',
   PLAYER_NAME_TAKEN: 'Это имя уже занято в комнате',
   CHAT_FORBIDDEN: 'В этот чат сейчас писать нельзя',
+  RATE_LIMITED: 'Слишком много действий, попробуйте чуть позже',
   VALIDATION_ERROR: 'Проверьте заполненные поля'
 };
 
@@ -232,6 +233,12 @@ export const roomsApi = {
 
   getMe(session: StoredRoomSession) {
     return request<RoomStateResponse>(`/rooms/${session.roomCode}/me`, {
+      headers: authHeaders(session)
+    });
+  },
+
+  getRoomState(session: StoredRoomSession) {
+    return request<RoomStateResponse>(`/rooms/${session.roomCode}/state`, {
       headers: authHeaders(session)
     });
   },

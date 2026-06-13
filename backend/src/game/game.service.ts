@@ -300,6 +300,20 @@ export class GameService {
     this.assertGameInProgress(context.game);
     this.gameRulesService.assertCanRevealCard(context.game, context.turn, player, card);
 
+    await this.prisma.gameEvent.create({
+      data: {
+        roomId: context.room.id,
+        gameId: context.game.id,
+        playerId: player.id,
+        type: GameEventType.CARD_REVEAL_REQUESTED,
+        payload: {
+          cardId: card.id,
+          word: card.word,
+          team: context.game.currentTeam
+        }
+      }
+    });
+
     return {
       cardId: card.id,
       word: card.word

@@ -6,6 +6,7 @@ import { SecretsService } from '../common/security/secrets.service';
 import { GameStateService } from '../game/game-state.service';
 import { PlayerSessionService } from '../players/player-session.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { RedisService } from '../redis/redis.service';
 import type { CreateRoomDto } from './dto/create-room.dto';
 import type { JoinRoomDto } from './dto/join-room.dto';
 import type { ReconnectRoomDto } from './dto/reconnect-room.dto';
@@ -20,6 +21,8 @@ import type {
 const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const ROOM_CODE_LENGTH = 6;
 const MAX_ROOM_CODE_ATTEMPTS = 20;
+const CREATE_ROOM_RATE_LIMIT_MAX = 10;
+const CREATE_ROOM_RATE_LIMIT_WINDOW_SECONDS = 60;
 
 export interface PresenceUpdateResult {
   roomCode: string;
@@ -45,10 +48,13 @@ export class RoomsService {
     private readonly prisma: PrismaService,
     private readonly playerSessionService: PlayerSessionService,
     private readonly secretsService: SecretsService,
-    private readonly gameStateService: GameStateService
+    private readonly gameStateService: GameStateService,
+    private readonly redisService: RedisService
   ) {}
 
-  async createRoom(dto: CreateRoomDto): Promise<RoomSessionResponse> {
+  async createRoom(dto: CreateRoomDto, clientId = 'unknown'): Promise<RoomSessionResponse> {
+    await this.assertCreateRoomRateLimit(clientId);
+
     const password = this.cleanPassword(dto.password);
     const displayName = this.cleanDisplayName(dto.hostName);
     const passwordHash = await this.secretsService.hashPassword(password);
@@ -792,11 +798,35 @@ export class RoomsService {
   }
 
   private cleanPassword(password: string): string {
-    if (!password || password.trim().length < 3) {
+    const normalizedPassword = password?.trim() ?? '';
+
+    if (normalizedPassword.length < 3) {
       throw new ApiError(HttpStatus.BAD_REQUEST, 'ROOM_PASSWORD_REQUIRED', 'Пароль комнаты обязателен');
     }
 
-    return password;
+    if (normalizedPassword.length > 64) {
+      throw new ApiError(HttpStatus.BAD_REQUEST, 'VALIDATION_ERROR', 'Пароль должен быть не длиннее 64 символов', {
+        field: 'password',
+        maxLength: 64
+      });
+    }
+
+    return normalizedPassword;
+  }
+
+  private async assertCreateRoomRateLimit(clientId: string): Promise<void> {
+    const key = `rate:create-room:${this.normalizeRateLimitKey(clientId)}`;
+    const count = await this.redisService.incrementWithTtl(key, CREATE_ROOM_RATE_LIMIT_WINDOW_SECONDS);
+
+    if (count > CREATE_ROOM_RATE_LIMIT_MAX) {
+      throw new ApiError(HttpStatus.TOO_MANY_REQUESTS, 'RATE_LIMITED', 'Слишком много попыток создать комнату', {
+        retryAfterSeconds: CREATE_ROOM_RATE_LIMIT_WINDOW_SECONDS
+      });
+    }
+  }
+
+  private normalizeRateLimitKey(value: string): string {
+    return value.replace(/[^a-zA-Z0-9:._-]/g, '_').slice(0, 128) || 'unknown';
   }
 
   private cleanRoomCode(code: string): string {

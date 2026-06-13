@@ -34,6 +34,18 @@ export class RedisService implements OnModuleDestroy {
     return result === 'OK';
   }
 
+  async incrementWithTtl(key: string, ttlSeconds: number): Promise<number> {
+    await this.connectIfNeeded();
+
+    const count = await this.client.incr(key);
+
+    if (count === 1) {
+      await this.client.expire(key, ttlSeconds);
+    }
+
+    return count;
+  }
+
   async del(...keys: string[]): Promise<void> {
     if (keys.length === 0) {
       return;

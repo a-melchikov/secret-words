@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Headers, HttpCode, Param, Post } from '@nestjs/common';
+import { Body, Controller, Get, Headers, HttpCode, Ip, Param, Post } from '@nestjs/common';
 import { CreateRoomDto } from './dto/create-room.dto';
 import { JoinRoomDto } from './dto/join-room.dto';
 import { ReconnectRoomDto } from './dto/reconnect-room.dto';
@@ -9,8 +9,8 @@ export class RoomsController {
   constructor(private readonly roomsService: RoomsService) {}
 
   @Post()
-  create(@Body() dto: CreateRoomDto) {
-    return this.roomsService.createRoom(dto);
+  create(@Body() dto: CreateRoomDto, @Ip() ip: string) {
+    return this.roomsService.createRoom(dto, ip);
   }
 
   @Get(':code/public')
@@ -41,6 +41,15 @@ export class RoomsController {
 
   @Get(':code/me')
   getMe(
+    @Param('code') code: string,
+    @Headers('authorization') authorization: string | undefined,
+    @Headers('x-player-id') playerId: string | undefined
+  ) {
+    return this.roomsService.getMe(code, this.getBearerToken(authorization), playerId);
+  }
+
+  @Get(':code/state')
+  getState(
     @Param('code') code: string,
     @Headers('authorization') authorization: string | undefined,
     @Headers('x-player-id') playerId: string | undefined
