@@ -33,10 +33,12 @@ export class GameRulesService {
     }
   }
 
-  assertCanSelectGuesser(game: Game, turn: Turn, spymaster: Player, guesser: Player): void {
+  assertCanSelectGuesser(game: Game, turn: Turn, spymaster: Player, guesser: Player, currentGuesser: Player | null): void {
     this.assertCurrentTeamSpymaster(game, turn, spymaster);
 
-    if (turn.phase !== TurnPhase.WAITING_FOR_GUESSER) {
+    const canReplaceOfflineGuesser = turn.phase === TurnPhase.GUESSING && currentGuesser?.isOnline === false;
+
+    if (turn.phase !== TurnPhase.WAITING_FOR_GUESSER && !canReplaceOfflineGuesser) {
       throw new ApiError(HttpStatus.BAD_REQUEST, 'NOT_YOUR_TURN', 'Сейчас нельзя выбрать угадывающего');
     }
 
@@ -46,6 +48,10 @@ export class GameRulesService {
 
     if (guesser.id === spymaster.id) {
       throw new ApiError(HttpStatus.BAD_REQUEST, 'NOT_SELECTED_GUESSER', 'Капитан не может быть угадывающим');
+    }
+
+    if (!guesser.isOnline) {
+      throw new ApiError(HttpStatus.BAD_REQUEST, 'NOT_SELECTED_GUESSER', 'Угадывающий должен быть online');
     }
   }
 

@@ -18,6 +18,11 @@ interface SocketErrorPayload {
   details?: unknown;
 }
 
+interface HostChangedPayload {
+  oldHostPlayerId: string;
+  newHostPlayerId: string;
+}
+
 type SocketAck<T = unknown> =
   | { ok: true; data?: T }
   | { ok: false; error: SocketErrorPayload };
@@ -55,6 +60,7 @@ export function LobbyPage(): JSX.Element {
   const resetLobby = useLobbyStore((state) => state.resetLobby);
   const [isLoading, setIsLoading] = useState(false);
   const [isLeaving, setIsLeaving] = useState(false);
+  const [hostNotice, setHostNotice] = useState<string | null>(null);
   const session = useMemo(() => {
     if (!storedRoomCode || !playerId || !sessionToken) {
       return null;
@@ -81,6 +87,7 @@ export function LobbyPage(): JSX.Element {
     setIsLoading(true);
     setSocketStatus('connecting');
     setError(null);
+    setHostNotice(null);
 
     socket.on('connect', () => {
       setSocketStatus('connected');
@@ -106,6 +113,9 @@ export function LobbyPage(): JSX.Element {
     });
     socket.on('game:started', () => {
       markGameStarted();
+    });
+    socket.on('room:host-changed', (payload: HostChangedPayload) => {
+      setHostNotice(payload.newHostPlayerId === playerId ? 'Host-права перешли к вам' : 'Host комнаты изменился');
     });
     socket.on('error', (socketError: SocketErrorPayload) => {
       setError(socketError.message);
@@ -141,7 +151,7 @@ export function LobbyPage(): JSX.Element {
         socketRef.current = null;
       }
     };
-  }, [isOwnSession, markGameStarted, resetLobby, session, setError, setRoomState, setSocketStatus]);
+  }, [isOwnSession, markGameStarted, playerId, resetLobby, session, setError, setRoomState, setSocketStatus]);
 
   useEffect(() => {
     if (roomState?.game && normalizedRouteRoomCode) {
@@ -226,6 +236,7 @@ export function LobbyPage(): JSX.Element {
       <div className={`socket-banner socket-${socketStatus}`}>{socketStatusLabels[socketStatus]}</div>
       {isLoading && <p>Загружаем состояние комнаты...</p>}
       {error && <p className="error-text">{error}</p>}
+      {hostNotice && <p className="status-message">{hostNotice}</p>}
       {roomState && (
         <>
           <div className="room-meta">

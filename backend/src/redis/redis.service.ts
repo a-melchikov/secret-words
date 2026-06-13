@@ -28,6 +28,12 @@ export class RedisService implements OnModuleDestroy {
     await this.client.set(key, value);
   }
 
+  async setIfNotExists(key: string, value: string, ttlMs: number): Promise<boolean> {
+    await this.connectIfNeeded();
+    const result = await this.client.set(key, value, 'PX', ttlMs, 'NX');
+    return result === 'OK';
+  }
+
   async del(...keys: string[]): Promise<void> {
     if (keys.length === 0) {
       return;
@@ -58,6 +64,11 @@ export class RedisService implements OnModuleDestroy {
   async scard(key: string): Promise<number> {
     await this.connectIfNeeded();
     return this.client.scard(key);
+  }
+
+  async keys(pattern: string): Promise<string[]> {
+    await this.connectIfNeeded();
+    return this.client.keys(pattern);
   }
 
   async onModuleDestroy(): Promise<void> {

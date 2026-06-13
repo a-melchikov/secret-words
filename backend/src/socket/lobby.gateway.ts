@@ -1,4 +1,4 @@
-import { HttpException, HttpStatus } from '@nestjs/common';
+import { HttpException, HttpStatus, OnModuleDestroy } from '@nestjs/common';
 import {
   ConnectedSocket,
   MessageBody,
@@ -15,12 +15,15 @@ import { ChatService } from '../chat/chat.service';
 import type { ChatMessageResponse } from '../chat/chat.types';
 import { ApiError, type ApiErrorResponse } from '../common/errors/api-error';
 import { GameService } from '../game/game.service';
+import { HostTransferService } from '../presence/host-transfer.service';
 import { PlayerSessionService } from '../players/player-session.service';
 import { PresenceService } from '../presence/presence.service';
 import { RoomsService } from '../rooms/rooms.service';
 import type { RoomStateAck, SocketAck, SocketAuthData, SocketClientData, SocketErrorPayload } from './socket.types';
 
 const ROOM_EVENT_STATE = 'room:state';
+const ROOM_EVENT_PLAYER_PRESENCE_CHANGED = 'room:player-presence-changed';
+const ROOM_EVENT_HOST_CHANGED = 'room:host-changed';
 const GAME_EVENT_STARTED = 'game:started';
 const GAME_EVENT_GUESSER_SELECTED = 'game:guesser-selected';
 const GAME_EVENT_HINT_GIVEN = 'game:hint-given';
@@ -36,19 +39,30 @@ const SOCKET_EVENT_ERROR = 'error';
     origin: true
   }
 })
-export class LobbyGateway implements OnGatewayInit, OnGatewayConnection, OnGatewayDisconnect {
+export class LobbyGateway implements OnGatewayInit, OnGatewayConnection, OnGatewayDisconnect, OnModuleDestroy {
   @WebSocketServer()
   private server!: Server;
+
+  private unregisterHostTransferListener: (() => void) | null = null;
 
   constructor(
     private readonly chatService: ChatService,
     private readonly gameService: GameService,
+    private readonly hostTransferService: HostTransferService,
     private readonly playerSessionService: PlayerSessionService,
     private readonly presenceService: PresenceService,
     private readonly roomsService: RoomsService
   ) {}
 
   afterInit(server: Server): void {
+    this.unregisterHostTransferListener = this.hostTransferService.registerListener(async (result) => {
+      this.server.to(this.roomName(result.roomCode)).emit(ROOM_EVENT_HOST_CHANGED, {
+        oldHostPlayerId: result.oldHostPlayerId,
+        newHostPlayerId: result.newHostPlayerId
+      });
+      await this.broadcastRoomState(result.roomCode);
+    });
+
     server.use(async (client, next) => {
       try {
         const auth = this.parseAuth(client.handshake.auth);
@@ -67,6 +81,10 @@ export class LobbyGateway implements OnGatewayInit, OnGatewayConnection, OnGatew
     });
   }
 
+  onModuleDestroy(): void {
+    this.unregisterHostTransferListener?.();
+  }
+
   async handleConnection(client: Socket): Promise<void> {
     try {
       const session = this.getClientData(client);
@@ -74,7 +92,21 @@ export class LobbyGateway implements OnGatewayInit, OnGatewayConnection, OnGatew
       await client.join(this.roomName(session.roomCode));
       await client.join(this.playerRoomName(session.playerId));
       await this.presenceService.markConnected(session.roomCode, session.playerId, client.id);
-      await this.roomsService.markPlayerOnline(session.roomCode, session.playerId);
+      const presence = await this.roomsService.markPlayerOnline(session.roomCode, session.playerId);
+
+      if (presence.isHost) {
+        await this.hostTransferService.cancel(session.roomCode);
+      } else {
+        await this.hostTransferService.transferDueHostForRoom(session.roomCode);
+      }
+
+      if (presence.changed) {
+        this.server.to(this.roomName(session.roomCode)).emit(ROOM_EVENT_PLAYER_PRESENCE_CHANGED, {
+          playerId: session.playerId,
+          isOnline: true
+        });
+      }
+
       await this.broadcastRoomState(session.roomCode);
     } catch (error) {
       this.emitError(client, error);
@@ -93,7 +125,18 @@ export class LobbyGateway implements OnGatewayInit, OnGatewayConnection, OnGatew
 
     if (!isStillOnline) {
       try {
-        await this.roomsService.markPlayerOffline(presenceData.roomCode, presenceData.playerId);
+        const presence = await this.roomsService.markPlayerOffline(presenceData.roomCode, presenceData.playerId);
+
+        if (presence.changed) {
+          this.server.to(this.roomName(presenceData.roomCode)).emit(ROOM_EVENT_PLAYER_PRESENCE_CHANGED, {
+            playerId: presenceData.playerId,
+            isOnline: false
+          });
+        }
+
+        if (presence.isHost) {
+          await this.hostTransferService.schedule(presenceData.roomCode, presenceData.playerId);
+        }
       } catch {
         return;
       }
@@ -113,7 +156,21 @@ export class LobbyGateway implements OnGatewayInit, OnGatewayConnection, OnGatew
 
       await client.join(this.roomName(session.roomCode));
       await this.presenceService.markConnected(session.roomCode, session.playerId, client.id);
-      await this.roomsService.markPlayerOnline(session.roomCode, session.playerId);
+      const presence = await this.roomsService.markPlayerOnline(session.roomCode, session.playerId);
+
+      if (presence.isHost) {
+        await this.hostTransferService.cancel(session.roomCode);
+      } else {
+        await this.hostTransferService.transferDueHostForRoom(session.roomCode);
+      }
+
+      if (presence.changed) {
+        this.server.to(this.roomName(session.roomCode)).emit(ROOM_EVENT_PLAYER_PRESENCE_CHANGED, {
+          playerId: session.playerId,
+          isOnline: true
+        });
+      }
+
       await this.broadcastRoomState(session.roomCode);
       return this.roomsService.buildRoomStateForPlayer(session.roomCode, session.playerId);
     });

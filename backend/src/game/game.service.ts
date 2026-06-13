@@ -203,16 +203,19 @@ export class GameService {
     const context = await this.loadGameContext(roomCode);
     const spymaster = this.findPlayer(context.players, spymasterPlayerId);
     const guesser = this.findPlayer(context.players, guesserPlayerId);
+    const currentGuesser = context.turn.guesserPlayerId
+      ? context.players.find((player) => player.id === context.turn.guesserPlayerId) ?? null
+      : null;
 
     this.assertGameInProgress(context.game);
-    this.gameRulesService.assertCanSelectGuesser(context.game, context.turn, spymaster, guesser);
+    this.gameRulesService.assertCanSelectGuesser(context.game, context.turn, spymaster, guesser, currentGuesser);
 
     await this.prisma.$transaction([
       this.prisma.turn.update({
         where: { id: context.turn.id },
         data: {
           guesserPlayerId: guesser.id,
-          phase: TurnPhase.WAITING_FOR_HINT
+          phase: context.turn.phase === TurnPhase.WAITING_FOR_GUESSER ? TurnPhase.WAITING_FOR_HINT : context.turn.phase
         }
       }),
       this.prisma.gameEvent.create({

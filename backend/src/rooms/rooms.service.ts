@@ -1,5 +1,5 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
-import { GameEventType, PlayerRole, Prisma, RoomStatus, Team, type Player, type Room } from '@prisma/client';
+import { GameEventType, PlayerRole, Prisma, RoomStatus, Team, TurnPhase, type Player, type Room } from '@prisma/client';
 import { randomInt } from 'node:crypto';
 import { ApiError } from '../common/errors/api-error';
 import { SecretsService } from '../common/security/secrets.service';
@@ -20,6 +20,24 @@ import type {
 const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const ROOM_CODE_LENGTH = 6;
 const MAX_ROOM_CODE_ATTEMPTS = 20;
+
+export interface PresenceUpdateResult {
+  roomCode: string;
+  playerId: string;
+  isHost: boolean;
+  changed: boolean;
+}
+
+export interface HostTransferResult {
+  roomCode: string;
+  oldHostPlayerId: string;
+  newHostPlayerId: string;
+}
+
+export interface HostTransferPendingResult {
+  roomCode: string;
+  pending: true;
+}
 
 @Injectable()
 export class RoomsService {
@@ -285,26 +303,88 @@ export class RoomsService {
     return this.gameStateService.buildRoomStateForPlayer(code, currentPlayerId);
   }
 
-  async markPlayerOnline(roomCode: string, playerId: string): Promise<void> {
-    await this.assertPlayerInRoom(roomCode, playerId);
-    await this.prisma.player.update({
-      where: { id: playerId },
-      data: {
-        isOnline: true,
-        disconnectedAt: null
-      }
-    });
+  async markPlayerOnline(roomCode: string, playerId: string): Promise<PresenceUpdateResult> {
+    const { room, player } = await this.assertPlayerInRoom(roomCode, playerId);
+
+    if (!player.isOnline) {
+      await this.prisma.$transaction([
+        this.prisma.player.update({
+          where: { id: playerId },
+          data: {
+            isOnline: true,
+            disconnectedAt: null
+          }
+        }),
+        this.prisma.room.update({
+          where: { id: room.id },
+          data: {
+            lastActivityAt: new Date()
+          }
+        }),
+        this.prisma.gameEvent.create({
+          data: {
+            roomId: room.id,
+            playerId,
+            type: GameEventType.PLAYER_RECONNECTED,
+            payload: {}
+          }
+        })
+      ]);
+
+      return {
+        roomCode: room.code,
+        playerId,
+        isHost: room.hostPlayerId === playerId,
+        changed: true
+      };
+    }
+
+    return {
+      roomCode: room.code,
+      playerId,
+      isHost: room.hostPlayerId === playerId,
+      changed: false
+    };
   }
 
-  async markPlayerOffline(roomCode: string, playerId: string): Promise<void> {
-    await this.assertPlayerInRoom(roomCode, playerId);
-    await this.prisma.player.update({
-      where: { id: playerId },
-      data: {
-        isOnline: false,
-        disconnectedAt: new Date()
-      }
-    });
+  async markPlayerOffline(roomCode: string, playerId: string): Promise<PresenceUpdateResult> {
+    const { room, player } = await this.assertPlayerInRoom(roomCode, playerId);
+
+    if (player.isOnline) {
+      await this.prisma.$transaction([
+        this.prisma.player.update({
+          where: { id: playerId },
+          data: {
+            isOnline: false,
+            disconnectedAt: new Date()
+          }
+        }),
+        this.prisma.gameEvent.create({
+          data: {
+            roomId: room.id,
+            playerId,
+            type: GameEventType.PLAYER_DISCONNECTED,
+            payload: {
+              reason: 'socket-disconnect'
+            }
+          }
+        })
+      ]);
+
+      return {
+        roomCode: room.code,
+        playerId,
+        isHost: room.hostPlayerId === playerId,
+        changed: true
+      };
+    }
+
+    return {
+      roomCode: room.code,
+      playerId,
+      isHost: room.hostPlayerId === playerId,
+      changed: false
+    };
   }
 
   async setReady(roomCode: string, playerId: string, ready: boolean): Promise<RoomStateResponse> {
@@ -397,8 +477,18 @@ export class RoomsService {
     return this.buildRoomStateForPlayer(room.code, playerId);
   }
 
-  async setSpymaster(roomCode: string, hostPlayerId: string, targetPlayerId: string, team: Team): Promise<RoomStateResponse> {
-    const { room } = await this.assertHostInLobby(roomCode, hostPlayerId);
+  async setSpymaster(
+    roomCode: string,
+    hostPlayerId: string,
+    targetPlayerId: string,
+    team: Team
+  ): Promise<RoomStateResponse> {
+    const { room } = await this.assertPlayerInRoom(roomCode, hostPlayerId);
+
+    if (room.hostPlayerId !== hostPlayerId) {
+      throw new ApiError(HttpStatus.FORBIDDEN, 'NOT_HOST', 'Действие доступно только host');
+    }
+
     const targetPlayer = await this.prisma.player.findFirst({
       where: {
         id: targetPlayerId,
@@ -414,45 +504,88 @@ export class RoomsService {
       throw new ApiError(HttpStatus.BAD_REQUEST, 'VALIDATION_ERROR', 'Игрок должен быть в выбранной команде');
     }
 
-    await this.prisma.$transaction([
-      this.prisma.player.updateMany({
-        where: {
-          roomId: room.id,
-          team,
-          role: PlayerRole.SPYMASTER,
-          id: { not: targetPlayer.id }
-        },
-        data: {
-          role: PlayerRole.PLAYER,
-          isReady: false
-        }
-      }),
-      this.prisma.player.update({
-        where: { id: targetPlayer.id },
-        data: {
-          role: PlayerRole.SPYMASTER,
-          isReady: false
-        }
-      }),
-      this.prisma.room.update({
-        where: { id: room.id },
-        data: { lastActivityAt: new Date() }
-      }),
-      this.prisma.gameEvent.create({
-        data: {
-          roomId: room.id,
-          playerId: hostPlayerId,
-          type: GameEventType.SPYMASTER_SELECTED,
-          payload: {
-            team,
-            playerId: targetPlayer.id,
-            selectedBy: hostPlayerId
-          }
-        }
-      })
-    ]);
+    if (room.status === RoomStatus.LOBBY) {
+      await this.setSpymasterInTransaction(room, hostPlayerId, targetPlayer, team, { updateCurrentTurn: false });
+      return this.buildRoomStateForPlayer(room.code, hostPlayerId);
+    }
+
+    if (room.status !== RoomStatus.IN_PROGRESS) {
+      throw new ApiError(HttpStatus.CONFLICT, 'ROOM_NOT_IN_LOBBY', 'Сейчас нельзя менять капитана');
+    }
+
+    if (!targetPlayer.isOnline) {
+      throw new ApiError(HttpStatus.BAD_REQUEST, 'VALIDATION_ERROR', 'Новый капитан должен быть online');
+    }
+
+    await this.assertCanReplaceSpymasterDuringGame(room.id, team);
+    await this.setSpymasterInTransaction(room, hostPlayerId, targetPlayer, team, { updateCurrentTurn: true });
 
     return this.buildRoomStateForPlayer(room.code, hostPlayerId);
+  }
+
+  async transferHostIfDue(
+    roomCode: string,
+    expectedHostPlayerId: string,
+    dueAt: number
+  ): Promise<HostTransferResult | HostTransferPendingResult | null> {
+    return this.prisma.$transaction(async (tx) => {
+      const room = await tx.room.findUnique({
+        where: { code: this.cleanRoomCode(roomCode) },
+        include: {
+          players: {
+            orderBy: { createdAt: 'asc' }
+          }
+        }
+      });
+
+      if (!room || room.hostPlayerId !== expectedHostPlayerId) {
+        return null;
+      }
+
+      const host = room.players.find((player) => player.id === expectedHostPlayerId) ?? null;
+
+      if (!host || host.isOnline || !host.disconnectedAt || host.disconnectedAt.getTime() + 5 * 60 * 1000 > dueAt) {
+        return null;
+      }
+
+      const nextHost = room.players.find((player) => player.id !== host.id && player.isOnline) ?? null;
+
+      if (!nextHost) {
+        return {
+          roomCode: room.code,
+          pending: true
+        };
+      }
+
+      await tx.room.update({
+        where: { id: room.id },
+        data: {
+          hostPlayerId: nextHost.id,
+          lastActivityAt: new Date(),
+          version: {
+            increment: 1
+          }
+        }
+      });
+
+      await tx.gameEvent.create({
+        data: {
+          roomId: room.id,
+          playerId: nextHost.id,
+          type: GameEventType.HOST_CHANGED,
+          payload: {
+            oldHostPlayerId: host.id,
+            newHostPlayerId: nextHost.id
+          }
+        }
+      });
+
+      return {
+        roomCode: room.code,
+        oldHostPlayerId: host.id,
+        newHostPlayerId: nextHost.id
+      };
+    });
   }
 
   async kickPlayer(roomCode: string, hostPlayerId: string, targetPlayerId: string): Promise<RoomStateResponse> {
@@ -495,6 +628,106 @@ export class RoomsService {
     ]);
 
     return this.buildRoomStateForPlayer(room.code, hostPlayerId);
+  }
+
+  private async setSpymasterInTransaction(
+    room: Room,
+    hostPlayerId: string,
+    targetPlayer: Player,
+    team: Team,
+    options: { updateCurrentTurn: boolean }
+  ): Promise<void> {
+    await this.prisma.$transaction(async (tx) => {
+      await tx.player.updateMany({
+        where: {
+          roomId: room.id,
+          team,
+          role: PlayerRole.SPYMASTER,
+          id: { not: targetPlayer.id }
+        },
+        data: {
+          role: PlayerRole.PLAYER,
+          isReady: false
+        }
+      });
+
+      await tx.player.update({
+        where: { id: targetPlayer.id },
+        data: {
+          role: PlayerRole.SPYMASTER,
+          isReady: false
+        }
+      });
+
+      if (options.updateCurrentTurn) {
+        const currentGame = room.currentGameId
+          ? await tx.game.findUnique({
+              where: {
+                id: room.currentGameId
+              },
+              include: {
+                currentTurn: true
+              }
+            })
+          : null;
+
+        if (currentGame?.currentTurn?.team === team && currentGame.currentTurn.phase !== TurnPhase.GUESSING) {
+          await tx.turn.update({
+            where: { id: currentGame.currentTurn.id },
+            data: {
+              spymasterPlayerId: targetPlayer.id
+            }
+          });
+        }
+      }
+
+      await tx.room.update({
+        where: { id: room.id },
+        data: { lastActivityAt: new Date() }
+      });
+
+      await tx.gameEvent.create({
+        data: {
+          roomId: room.id,
+          gameId: room.currentGameId,
+          playerId: hostPlayerId,
+          type: GameEventType.SPYMASTER_SELECTED,
+          payload: {
+            team,
+            playerId: targetPlayer.id,
+            selectedBy: hostPlayerId
+          }
+        }
+      });
+    });
+  }
+
+  private async assertCanReplaceSpymasterDuringGame(roomId: string, team: Team): Promise<void> {
+    const room = await this.prisma.room.findUnique({
+      where: { id: roomId },
+      include: {
+        players: true,
+        currentGame: {
+          include: {
+            currentTurn: true
+          }
+        }
+      }
+    });
+
+    if (!room?.currentGame?.currentTurn) {
+      throw new ApiError(HttpStatus.BAD_REQUEST, 'GAME_NOT_STARTED', 'Игра ещё не началась');
+    }
+
+    const currentSpymaster = room.players.find((player) => player.team === team && player.role === PlayerRole.SPYMASTER);
+
+    if (currentSpymaster?.isOnline) {
+      throw new ApiError(HttpStatus.CONFLICT, 'VALIDATION_ERROR', 'Текущий капитан online');
+    }
+
+    if (room.currentGame.currentTurn.team === team && room.currentGame.currentTurn.phase === TurnPhase.GUESSING) {
+      throw new ApiError(HttpStatus.CONFLICT, 'VALIDATION_ERROR', 'Капитана нельзя менять после подсказки');
+    }
   }
 
   private async authenticateFromHeaders(code: string, sessionToken: string | undefined, playerId: string | undefined) {

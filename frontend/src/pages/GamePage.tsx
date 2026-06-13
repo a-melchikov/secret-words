@@ -17,11 +17,17 @@ import {
   type Team
 } from '../shared/api/rooms';
 import { createSocketClient } from '../shared/socket/socket-client';
+import type { SocketStatus } from '../features/lobby/lobby-store';
 
 interface SocketErrorPayload {
   code: string;
   message: string;
   details?: unknown;
+}
+
+interface HostChangedPayload {
+  oldHostPlayerId: string;
+  newHostPlayerId: string;
 }
 
 type SocketAck<T = unknown> =
@@ -30,6 +36,15 @@ type SocketAck<T = unknown> =
 
 type GamePanelTab = 'GLOBAL_CHAT' | 'TEAM_CHAT' | 'HISTORY';
 
+const socketStatusLabels: Record<SocketStatus, string> = {
+  idle: 'Не подключено',
+  connecting: 'Подключаемся...',
+  connected: 'Онлайн',
+  reconnecting: 'Восстанавливаем соединение...',
+  disconnected: 'Соединение потеряно',
+  'auth-error': 'Ошибка сессии'
+};
+
 export function GamePage(): JSX.Element {
   const { roomCode } = useParams();
   const socketRef = useRef<Socket | null>(null);
@@ -37,8 +52,10 @@ export function GamePage(): JSX.Element {
   const playerId = useAppStore((state) => state.playerId);
   const sessionToken = useAppStore((state) => state.sessionToken);
   const roomState = useLobbyStore((state) => state.roomState);
+  const socketStatus = useLobbyStore((state) => state.socketStatus);
   const setRoomState = useLobbyStore((state) => state.setRoomState);
   const setError = useLobbyStore((state) => state.setError);
+  const setSocketStatus = useLobbyStore((state) => state.setSocketStatus);
   const storeError = useLobbyStore((state) => state.error);
   const [isLoading, setIsLoading] = useState(false);
   const [hintWord, setHintWord] = useState('');
@@ -53,6 +70,7 @@ export function GamePage(): JSX.Element {
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [isHistoryLoading, setIsHistoryLoading] = useState(false);
   const [historyRefreshKey, setHistoryRefreshKey] = useState(0);
+  const [hostNotice, setHostNotice] = useState<string | null>(null);
   const session = useMemo(() => {
     if (!storedRoomCode || !playerId || !sessionToken) {
       return null;
@@ -73,23 +91,41 @@ export function GamePage(): JSX.Element {
     const socket = createSocketClient(session);
     socketRef.current = socket;
     setIsLoading(true);
+    setSocketStatus('connecting');
     setError(null);
+    setHostNotice(null);
     setChatMessages([]);
     setHistory(null);
     setHistoryError(null);
 
     socket.on('connect', () => {
+      setSocketStatus('connected');
       socket.emit('room:join-socket', { roomCode: session.roomCode });
+    });
+    socket.on('disconnect', () => {
+      setSocketStatus('disconnected');
     });
     socket.on('room:state', (nextRoomState: RoomStateResponse) => {
       setRoomState(nextRoomState);
       setError(null);
     });
     socket.on('connect_error', (connectError: Error & { data?: SocketErrorPayload }) => {
+      setSocketStatus('auth-error');
       setError(connectError.data?.message ?? connectError.message);
+    });
+    socket.io.on('reconnect_attempt', () => {
+      setSocketStatus('reconnecting');
+    });
+    socket.io.on('reconnect', () => {
+      setSocketStatus('connected');
+      socket.emit('room:join-socket', { roomCode: session.roomCode });
     });
     socket.on('error', (socketError: SocketErrorPayload) => {
       setError(socketError.message);
+
+      if (socketError.code === 'PLAYER_NOT_FOUND') {
+        setSocketStatus('auth-error');
+      }
     });
     socket.on('game:error', (socketError: SocketErrorPayload) => {
       setError(socketError.message);
@@ -108,6 +144,10 @@ export function GamePage(): JSX.Element {
       );
       setHistoryRefreshKey((value) => value + 1);
     });
+    socket.on('room:host-changed', (payload: HostChangedPayload) => {
+      setHostNotice(payload.newHostPlayerId === playerId ? 'Host-права перешли к вам' : 'Host комнаты изменился');
+      setHistoryRefreshKey((value) => value + 1);
+    });
 
     roomsApi
       .reconnect(session)
@@ -120,6 +160,7 @@ export function GamePage(): JSX.Element {
         socket.connect();
       })
       .catch((caughtError) => {
+        setSocketStatus('auth-error');
         setError(caughtError instanceof RoomsApiError ? caughtError.message : 'Не удалось загрузить игру');
       })
       .finally(() => setIsLoading(false));
@@ -127,13 +168,14 @@ export function GamePage(): JSX.Element {
     return () => {
       isActive = false;
       socket.removeAllListeners();
+      socket.io.removeAllListeners();
       socket.disconnect();
 
       if (socketRef.current === socket) {
         socketRef.current = null;
       }
     };
-  }, [isOwnSession, session, setError, setRoomState]);
+  }, [isOwnSession, playerId, session, setError, setRoomState, setSocketStatus]);
 
   useEffect(() => {
     if (!session || !isOwnSession || !currentGameId || activePanelTab !== 'HISTORY') {
@@ -208,10 +250,16 @@ export function GamePage(): JSX.Element {
   const redPlayers = roomState.players.filter((player) => player.team === 'RED');
   const bluePlayers = roomState.players.filter((player) => player.team === 'BLUE');
   const currentTurn = game.currentTurn;
+  const currentGuesser = currentTurn?.guesserPlayerId
+    ? roomState.players.find((player) => player.id === currentTurn.guesserPlayerId) ?? null
+    : null;
   const isCurrentSpymaster =
     roomState.me.role === 'SPYMASTER' &&
     roomState.me.team === game.currentTeam &&
     currentTurn?.spymasterPlayerId === roomState.me.id;
+  const canSelectGuesser =
+    isCurrentSpymaster &&
+    (currentTurn?.phase === 'WAITING_FOR_GUESSER' || (currentTurn?.phase === 'GUESSING' && currentGuesser?.isOnline === false));
   const isSelectedGuesser = currentTurn?.guesserPlayerId === roomState.me.id;
   const remainingGuesses =
     currentTurn?.hintCount === null || currentTurn?.hintCount === undefined
@@ -241,6 +289,10 @@ export function GamePage(): JSX.Element {
 
   function handleSelectGuesser(selectedPlayerId: string): void {
     emitGameAction<RoomStateResponse>('game:select-guesser', { playerId: selectedPlayerId });
+  }
+
+  function handleSetSpymaster(selectedPlayerId: string, team: Team): void {
+    emitGameAction<RoomStateResponse>('room:set-spymaster', { playerId: selectedPlayerId, team });
   }
 
   function handleGiveHint(event: FormEvent<HTMLFormElement>): void {
@@ -315,8 +367,10 @@ export function GamePage(): JSX.Element {
   return (
     <section className="page-section">
       <h1>Игра</h1>
+      <div className={`socket-banner socket-${socketStatus}`}>{socketStatusLabels[socketStatus]}</div>
       {storeError && <p className="error-text">{storeError}</p>}
       {actionMessage && <p className="status-message">{actionMessage}</p>}
+      {hostNotice && <p className="status-message">{hostNotice}</p>}
       <div className="room-meta">
         <span>Комната: {roomState.room.code}</span>
         <span>Ход: {teamLabel(game.currentTeam)}</span>
@@ -393,16 +447,20 @@ export function GamePage(): JSX.Element {
 
         <aside className="game-sidebar">
           <TeamRoster
-            canSelectGuesser={isCurrentSpymaster && currentTurn?.phase === 'WAITING_FOR_GUESSER'}
+            canSelectGuesser={canSelectGuesser}
+            canSetSpymaster={roomState.me.isHost}
             currentPlayerId={roomState.me.id}
             onSelectGuesser={handleSelectGuesser}
+            onSetSpymaster={handleSetSpymaster}
             players={redPlayers}
             team="RED"
           />
           <TeamRoster
-            canSelectGuesser={isCurrentSpymaster && currentTurn?.phase === 'WAITING_FOR_GUESSER'}
+            canSelectGuesser={canSelectGuesser}
+            canSetSpymaster={roomState.me.isHost}
             currentPlayerId={roomState.me.id}
             onSelectGuesser={handleSelectGuesser}
+            onSetSpymaster={handleSetSpymaster}
             players={bluePlayers}
             team="BLUE"
           />
@@ -711,14 +769,18 @@ function GameCard({
 
 function TeamRoster({
   canSelectGuesser,
+  canSetSpymaster,
   currentPlayerId,
   onSelectGuesser,
+  onSetSpymaster,
   players,
   team
 }: {
   canSelectGuesser: boolean;
+  canSetSpymaster: boolean;
   currentPlayerId: string;
   onSelectGuesser: (playerId: string) => void;
+  onSetSpymaster: (playerId: string, team: Team) => void;
   players: PlayerSummary[];
   team: Team;
 }): JSX.Element {
@@ -731,9 +793,17 @@ function TeamRoster({
             <span className={`color-swatch color-${player.color}`} />
             <span>{player.displayName}</span>
             <span className="badge">{roleLabel(player)}</span>
-            {canSelectGuesser && player.role === 'PLAYER' && player.id !== currentPlayerId && (
+            <span className={`badge ${player.isOnline ? 'badge-online' : 'badge-offline'}`}>
+              {player.isOnline ? 'online' : 'offline'}
+            </span>
+            {canSelectGuesser && player.role === 'PLAYER' && player.id !== currentPlayerId && player.isOnline && (
               <button className="button compact" type="button" onClick={() => onSelectGuesser(player.id)}>
                 Угадывает
+              </button>
+            )}
+            {canSetSpymaster && player.role !== 'SPYMASTER' && player.isOnline && (
+              <button className="button compact" type="button" onClick={() => onSetSpymaster(player.id, team)}>
+                Капитан
               </button>
             )}
           </div>
