@@ -1,4 +1,5 @@
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
+import { RulesButton } from '../shared/ui/RulesModal';
 
 export function AppLayout(): JSX.Element {
   const location = useLocation();
@@ -14,6 +15,7 @@ export function AppLayout(): JSX.Element {
           <nav className="nav-links" aria-label="Основная навигация">
             <NavLink to="/create">Создать</NavLink>
             <NavLink to="/join">Войти</NavLink>
+            <RulesButton className="nav-button" />
           </nav>
         </header>
       )}

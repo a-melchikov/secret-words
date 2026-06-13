@@ -7,6 +7,7 @@ import {
   RoomsApiError,
   roomsApi,
   type PlayerSummary,
+  type RoomStatus,
   type RoomStateResponse,
   type Team
 } from '../shared/api/rooms';
@@ -35,11 +36,18 @@ const teamLabels: Record<Team, string> = {
 const socketStatusLabels = {
   idle: 'Не подключено',
   connecting: 'Подключаемся...',
-  connected: 'Онлайн',
+  connected: 'В сети',
   reconnecting: 'Восстанавливаем соединение...',
   disconnected: 'Соединение потеряно',
   'auth-error': 'Ошибка сессии'
 } as const;
+
+const roomStatusLabels: Record<RoomStatus, string> = {
+  LOBBY: 'Лобби',
+  IN_PROGRESS: 'Игра идёт',
+  FINISHED: 'Завершена',
+  ABANDONED: 'Покинута'
+};
 
 export function LobbyPage(): JSX.Element {
   const { roomCode } = useParams();
@@ -117,7 +125,9 @@ export function LobbyPage(): JSX.Element {
       markGameStarted();
     });
     socket.on('room:host-changed', (payload: HostChangedPayload) => {
-      setHostNotice(payload.newHostPlayerId === playerId ? 'Host-права перешли к вам' : 'Host комнаты изменился');
+      setHostNotice(
+        payload.newHostPlayerId === playerId ? 'Права ведущего перешли к вам' : 'Ведущий комнаты изменился'
+      );
     });
     socket.on('error', (socketError: SocketErrorPayload) => {
       setError(socketError.message);
@@ -246,43 +256,63 @@ export function LobbyPage(): JSX.Element {
   }
 
   return (
-    <section className="page-section">
-      <h1>Лобби</h1>
-      <div className={`socket-banner socket-${socketStatus}`}>{socketStatusLabels[socketStatus]}</div>
+    <section className="page-section lobby-section">
+      <div className="lobby-title-row">
+        <div>
+          <p className="eyebrow">Приватная комната</p>
+          <h1>Лобби</h1>
+        </div>
+        <span
+          aria-label={`Статус соединения: ${socketStatusLabels[socketStatus]}`}
+          className={`connection-dot connection-${socketStatus} lobby-connection-dot`}
+          role="status"
+          title={socketStatusLabels[socketStatus]}
+        />
+      </div>
       {isLoading && <p>Загружаем состояние комнаты...</p>}
       {error && <p className="error-text">{error}</p>}
       {hostNotice && <p className="status-message">{hostNotice}</p>}
       {roomState && (
         <>
-          <div className="room-meta">
-            <span>Комната: {roomState.room.code}</span>
-            <span>Статус: {roomState.room.status}</span>
-            <span>Вы: {roomState.me.displayName}</span>
-          </div>
+          <div className="lobby-control-panel">
+            <div className="lobby-summary">
+              <span>
+                <span className="meta-label">Комната</span>
+                <strong>{roomState.room.code}</strong>
+              </span>
+              <span>
+                <span className="meta-label">Статус</span>
+                <strong>{roomStatusLabels[roomState.room.status]}</strong>
+              </span>
+              <span>
+                <span className="meta-label">Вы</span>
+                <strong>{roomState.me.displayName}</strong>
+              </span>
+            </div>
 
-          <div className="invite-row">
-            <input aria-label="Ссылка приглашения" readOnly value={inviteUrl} />
-            <button className="button" disabled={!inviteUrl} type="button" onClick={handleCopyInviteLink}>
-              Скопировать ссылку
-            </button>
-          </div>
-          {copyStatus && <p className="status-line">{copyStatus}</p>}
-
-          <div className="lobby-actions">
-            <button className="button primary" type="button" onClick={handleSetReady}>
-              {roomState.me.isReady ? 'Не готов' : 'Готов'}
-            </button>
-            <button className="button" type="button" onClick={() => handleChangeTeam(null)}>
-              В зрители
-            </button>
-            <button className="button" disabled={isLeaving} type="button" onClick={handleLeaveLobby}>
-              {isLeaving ? 'Выходим...' : 'Выйти из лобби'}
-            </button>
-            {roomState.me.isHost && (
-              <button className="button primary" type="button" onClick={handleStartGame}>
-                Начать игру
+            <div className="invite-row lobby-invite-row">
+              <input aria-label="Ссылка приглашения" readOnly value={inviteUrl} />
+              <button className="button" disabled={!inviteUrl} type="button" onClick={handleCopyInviteLink}>
+                Скопировать ссылку
               </button>
-            )}
+            </div>
+            {copyStatus && <p className="status-line">{copyStatus}</p>}
+
+            <div className="lobby-actions">
+              <div className="lobby-primary-actions">
+                <button className="button primary" type="button" onClick={handleSetReady}>
+                  {roomState.me.isReady ? 'Не готов' : 'Готов'}
+                </button>
+                {roomState.me.isHost && (
+                  <button className="button primary" type="button" onClick={handleStartGame}>
+                    Начать игру
+                  </button>
+                )}
+              </div>
+              <button className="button subtle" disabled={isLeaving} type="button" onClick={handleLeaveLobby}>
+                {isLeaving ? 'Выходим...' : 'Выйти из лобби'}
+              </button>
+            </div>
           </div>
 
           <div className="lobby-grid">
@@ -310,6 +340,7 @@ export function LobbyPage(): JSX.Element {
               currentPlayerId={roomState.me.id}
               isHost={roomState.me.isHost}
               players={roomState.players.filter((player) => player.role === 'SPECTATOR' || player.team === null)}
+              onChangeTeam={handleChangeTeam}
               onKickPlayer={handleKickPlayer}
             />
           </div>
@@ -343,14 +374,19 @@ function TeamPanel({
   return (
     <section className={`team-panel team-${team.toLowerCase()}`}>
       <div className="team-panel-header">
-        <h2>{teamLabels[team]}</h2>
-        <button className="button" type="button" onClick={() => onChangeTeam(team)}>
+        <div>
+          <h2>{teamLabels[team]}</h2>
+          <span className="team-count">{players.length} игроков</span>
+        </div>
+        <button className="button compact" type="button" onClick={() => onChangeTeam(team)}>
           Выбрать
         </button>
       </div>
-      <button className="button" type="button" onClick={() => onBecomeSpymaster(team)}>
-        Стать капитаном
-      </button>
+      <div className="team-panel-actions">
+        <button className="button compact" type="button" onClick={() => onBecomeSpymaster(team)}>
+          Стать капитаном
+        </button>
+      </div>
       <PlayerRows
         currentPlayerId={currentPlayerId}
         isHost={isHost}
@@ -367,14 +403,27 @@ interface SpectatorsPanelProps {
   currentPlayerId: string;
   isHost: boolean;
   players: PlayerSummary[];
+  onChangeTeam: (team: Team | null) => void;
   onKickPlayer: (playerId: string) => void;
 }
 
-function SpectatorsPanel({ currentPlayerId, isHost, players, onKickPlayer }: SpectatorsPanelProps): JSX.Element {
+function SpectatorsPanel({
+  currentPlayerId,
+  isHost,
+  players,
+  onChangeTeam,
+  onKickPlayer
+}: SpectatorsPanelProps): JSX.Element {
   return (
     <section className="team-panel spectators-panel">
       <div className="team-panel-header">
-        <h2>Зрители</h2>
+        <div>
+          <h2>Зрители</h2>
+          <span className="team-count">{players.length} зрителей</span>
+        </div>
+        <button className="button compact" type="button" onClick={() => onChangeTeam(null)}>
+          В зрители
+        </button>
       </div>
       <PlayerRows
         currentPlayerId={currentPlayerId}
@@ -414,12 +463,24 @@ function PlayerRows({
       {players.map((player) => (
         <div className="player-row lobby-player-row" key={player.id}>
           <span className={`color-swatch color-${player.color}`} />
-          <span>{player.displayName}</span>
-          <span className="badge">{player.isHost ? 'host' : player.role === 'SPYMASTER' ? 'капитан' : 'игрок'}</span>
-          <span className={`badge ${player.isOnline ? 'badge-online' : 'badge-offline'}`}>
-            {player.isOnline ? 'online' : 'offline'}
+          <span className="player-name">
+            {player.displayName}
+            {player.id === currentPlayerId && <span className="you-marker">вы</span>}
           </span>
-          <span className={`badge ${player.isReady ? 'badge-ready' : ''}`}>{player.isReady ? 'готов' : 'ждёт'}</span>
+          <span
+            aria-label={player.isOnline ? 'В сети' : 'Не в сети'}
+            className="presence-wrap"
+            role="img"
+            title={player.isOnline ? 'В сети' : 'Не в сети'}
+          >
+            <span className={`presence-dot ${player.isOnline ? 'presence-online' : 'presence-offline'}`} />
+          </span>
+          {player.isHost && <span className="mini-badge mini-badge-host">ведущий</span>}
+          {player.role === 'SPYMASTER' && <span className="mini-badge">капитан</span>}
+          {player.role === 'SPECTATOR' && <span className="mini-badge mini-badge-muted">зритель</span>}
+          <span className={`mini-badge ${player.isReady ? 'mini-badge-ready' : 'mini-badge-waiting'}`}>
+            {player.isReady ? 'готов' : 'ждёт'}
+          </span>
           {isHost && team && player.role !== 'SPYMASTER' && (
             <button className="button compact" type="button" onClick={() => onSetSpymaster(player.id, team)}>
               Капитан

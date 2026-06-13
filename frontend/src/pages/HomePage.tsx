@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom';
+import { RulesButton } from '../shared/ui/RulesModal';
 
 export function HomePage(): JSX.Element {
   return (
@@ -17,6 +18,7 @@ export function HomePage(): JSX.Element {
           <Link className="button" to="/join">
             Войти по коду
           </Link>
+          <RulesButton />
         </div>
       </div>
     </section>

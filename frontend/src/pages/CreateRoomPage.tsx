@@ -53,7 +53,7 @@ export function CreateRoomPage(): JSX.Element {
       <h1>Создание комнаты</h1>
       <form className="form-panel" onSubmit={handleSubmit}>
         <label className="field">
-          <span>Имя host</span>
+          <span>Ваше имя</span>
           <input
             autoComplete="nickname"
             minLength={2}
