@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import type { Socket } from 'socket.io-client';
 import { useAppStore } from '../app/store';
@@ -7,7 +7,6 @@ import {
   RoomsApiError,
   roomsApi,
   type PlayerSummary,
-  type RoomStatus,
   type RoomStateResponse,
   type Team
 } from '../shared/api/rooms';
@@ -28,6 +27,12 @@ type SocketAck<T = unknown> =
   | { ok: true; data?: T }
   | { ok: false; error: SocketErrorPayload };
 
+interface CopyToast {
+  id: number;
+  message: string;
+  variant: 'success' | 'error';
+}
+
 const teamLabels: Record<Team, string> = {
   RED: 'Красная команда',
   BLUE: 'Синяя команда'
@@ -42,17 +47,11 @@ const socketStatusLabels = {
   'auth-error': 'Ошибка сессии'
 } as const;
 
-const roomStatusLabels: Record<RoomStatus, string> = {
-  LOBBY: 'Лобби',
-  IN_PROGRESS: 'Игра идёт',
-  FINISHED: 'Завершена',
-  ABANDONED: 'Покинута'
-};
-
 export function LobbyPage(): JSX.Element {
   const { roomCode } = useParams();
   const navigate = useNavigate();
   const socketRef = useRef<Socket | null>(null);
+  const copyToastTimeoutRef = useRef<number | null>(null);
   const storedRoomCode = useAppStore((state) => state.roomCode);
   const playerId = useAppStore((state) => state.playerId);
   const sessionToken = useAppStore((state) => state.sessionToken);
@@ -69,7 +68,7 @@ export function LobbyPage(): JSX.Element {
   const [isLoading, setIsLoading] = useState(false);
   const [isLeaving, setIsLeaving] = useState(false);
   const [hostNotice, setHostNotice] = useState<string | null>(null);
-  const [copyStatus, setCopyStatus] = useState<string | null>(null);
+  const [copyToast, setCopyToast] = useState<CopyToast | null>(null);
   const session = useMemo(() => {
     if (!storedRoomCode || !playerId || !sessionToken) {
       return null;
@@ -83,6 +82,16 @@ export function LobbyPage(): JSX.Element {
       ? ''
       : `${window.location.origin}/rooms/${roomState.room.code}/join`;
   const isOwnSession = Boolean(session && session.roomCode === normalizedRouteRoomCode);
+  const displayedRoomCode = roomState?.room.code ?? normalizedRouteRoomCode ?? '------';
+
+  const clearCopyToastTimer = useCallback(() => {
+    if (copyToastTimeoutRef.current === null) {
+      return;
+    }
+
+    window.clearTimeout(copyToastTimeoutRef.current);
+    copyToastTimeoutRef.current = null;
+  }, []);
 
   useEffect(() => {
     if (!session || !isOwnSession) {
@@ -97,7 +106,8 @@ export function LobbyPage(): JSX.Element {
     setSocketStatus('connecting');
     setError(null);
     setHostNotice(null);
-    setCopyStatus(null);
+    clearCopyToastTimer();
+    setCopyToast(null);
 
     socket.on('connect', () => {
       setSocketStatus('connected');
@@ -162,8 +172,20 @@ export function LobbyPage(): JSX.Element {
       if (socketRef.current === socket) {
         socketRef.current = null;
       }
+
+      clearCopyToastTimer();
     };
-  }, [isOwnSession, markGameStarted, playerId, resetLobby, session, setError, setRoomState, setSocketStatus]);
+  }, [
+    clearCopyToastTimer,
+    isOwnSession,
+    markGameStarted,
+    playerId,
+    resetLobby,
+    session,
+    setError,
+    setRoomState,
+    setSocketStatus
+  ]);
 
   useEffect(() => {
     if (roomState?.game && normalizedRouteRoomCode) {
@@ -223,10 +245,19 @@ export function LobbyPage(): JSX.Element {
 
     try {
       await navigator.clipboard.writeText(inviteUrl);
-      setCopyStatus('Ссылка скопирована');
+      showCopyToast('Ссылка скопирована', 'success');
     } catch {
-      setCopyStatus('Не удалось скопировать ссылку');
+      showCopyToast('Не удалось скопировать ссылку', 'error');
     }
+  }
+
+  function showCopyToast(message: string, variant: CopyToast['variant']): void {
+    clearCopyToastTimer();
+    setCopyToast({ id: Date.now(), message, variant });
+    copyToastTimeoutRef.current = window.setTimeout(() => {
+      setCopyToast(null);
+      copyToastTimeoutRef.current = null;
+    }, 2100);
   }
 
   function emitCurrentSocketAction(eventName: string, payload: Record<string, unknown>): void {
@@ -260,7 +291,7 @@ export function LobbyPage(): JSX.Element {
       <div className="lobby-title-row">
         <div>
           <p className="eyebrow">Приватная комната</p>
-          <h1>Лобби</h1>
+          <h1>Комната {displayedRoomCode}</h1>
         </div>
         <span
           aria-label={`Статус соединения: ${socketStatusLabels[socketStatus]}`}
@@ -275,28 +306,12 @@ export function LobbyPage(): JSX.Element {
       {roomState && (
         <>
           <div className="lobby-control-panel">
-            <div className="lobby-summary">
-              <span>
-                <span className="meta-label">Комната</span>
-                <strong>{roomState.room.code}</strong>
-              </span>
-              <span>
-                <span className="meta-label">Статус</span>
-                <strong>{roomStatusLabels[roomState.room.status]}</strong>
-              </span>
-              <span>
-                <span className="meta-label">Вы</span>
-                <strong>{roomState.me.displayName}</strong>
-              </span>
-            </div>
-
             <div className="invite-row lobby-invite-row">
               <input aria-label="Ссылка приглашения" readOnly value={inviteUrl} />
               <button className="button" disabled={!inviteUrl} type="button" onClick={handleCopyInviteLink}>
                 Скопировать ссылку
               </button>
             </div>
-            {copyStatus && <p className="status-line">{copyStatus}</p>}
 
             <div className="lobby-actions">
               <div className="lobby-primary-actions">
@@ -309,11 +324,23 @@ export function LobbyPage(): JSX.Element {
                   </button>
                 )}
               </div>
-              <button className="button subtle" disabled={isLeaving} type="button" onClick={handleLeaveLobby}>
-                {isLeaving ? 'Выходим...' : 'Выйти из лобби'}
+              <button
+                aria-label="Выйти из лобби"
+                className="button subtle icon-button"
+                disabled={isLeaving}
+                title="Выйти из лобби"
+                type="button"
+                onClick={handleLeaveLobby}
+              >
+                {isLeaving ? '…' : '↩'}
               </button>
             </div>
           </div>
+          {copyToast && (
+            <div className={`copy-toast copy-toast-${copyToast.variant}`} key={copyToast.id} role="status">
+              {copyToast.message}
+            </div>
+          )}
 
           <div className="lobby-grid">
             <TeamPanel

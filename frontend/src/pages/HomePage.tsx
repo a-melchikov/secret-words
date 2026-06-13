@@ -16,7 +16,7 @@ export function HomePage(): JSX.Element {
             Создать комнату
           </Link>
           <Link className="button" to="/join">
-            Войти по коду
+            Войти в комнату
           </Link>
           <RulesButton />
         </div>
