@@ -186,7 +186,7 @@ export function GamePage(): JSX.Element {
       setHistoryRefreshKey((value) => value + 1);
     });
     socket.on('room:host-changed', (payload: HostChangedPayload) => {
-      setHostNotice(payload.newHostPlayerId === playerId ? 'Host-права перешли к вам' : 'Host комнаты изменился');
+      setHostNotice(payload.newHostPlayerId === playerId ? 'Права ведущего перешли к вам' : 'Ведущий комнаты изменился');
       setHistoryRefreshKey((value) => value + 1);
     });
 
@@ -1029,18 +1029,25 @@ function TeamRoster({
       <div className="players-list">
         {players.map((player) => (
           <div className="player-row" key={player.id}>
-            <span className={`color-swatch color-${player.color}`} title={`Цвет игрока: ${player.color}`} />
+            <span
+              aria-label={player.isOnline ? 'В сети' : 'Не в сети'}
+              className={`color-swatch color-${player.color} ${
+                player.isOnline ? 'player-presence-online' : 'player-presence-offline'
+              }`}
+              role="img"
+              title={player.isOnline ? `В сети, цвет игрока: ${player.color}` : 'Не в сети'}
+            />
             <span className="player-name" title={player.displayName}>
               {player.displayName}
             </span>
             {player.isHost && (
-              <span className="mini-badge" title="Host">
-                H
+              <span className="mini-badge mini-badge-host" title="Ведущий">
+                ведущий
               </span>
             )}
             {player.role === 'SPYMASTER' && (
               <span className="mini-badge" title="Капитан">
-                кап
+                капитан
               </span>
             )}
             {player.id === currentPlayerId && (
@@ -1048,9 +1055,6 @@ function TeamRoster({
                 вы
               </span>
             )}
-            <span className="presence-wrap" title={player.isOnline ? 'online' : 'offline'}>
-              <span className={`presence-dot ${player.isOnline ? 'presence-online' : 'presence-offline'}`} />
-            </span>
             {canSelectGuesser && player.role === 'PLAYER' && player.id !== currentPlayerId && player.isOnline && (
               <button className="button compact action-chip" type="button" onClick={() => onSelectGuesser(player.id)}>
                 Угадывает
@@ -1091,7 +1095,7 @@ function shortRoleLabel(player: PlayerSummary): string {
   const role =
     player.role === 'SPYMASTER' ? 'капитан' : player.role === 'SPECTATOR' ? 'зритель' : player.team ? 'игрок' : 'без команды';
 
-  return player.isHost ? `host · ${role}` : role;
+  return player.isHost ? `ведущий · ${role}` : role;
 }
 
 function getTeamChatDisabledReason(player: PlayerSummary, roomStatus: RoomStateResponse['room']['status']): string | null {

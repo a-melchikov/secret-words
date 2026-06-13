@@ -106,7 +106,7 @@ export class GameService {
     }
 
     if (room.hostPlayerId !== hostPlayerId) {
-      throw new ApiError(HttpStatus.FORBIDDEN, 'NOT_HOST', 'Стартовать игру может только host');
+      throw new ApiError(HttpStatus.FORBIDDEN, 'NOT_HOST', 'Стартовать игру может только ведущий');
     }
 
     if (room.status !== RoomStatus.LOBBY) {
@@ -125,7 +125,9 @@ export class GameService {
     const redSpymaster = this.findSpymaster(redPlayers, Team.RED);
     const blueSpymaster = this.findSpymaster(bluePlayers, Team.BLUE);
 
-    this.assertCanStart(redPlayers, bluePlayers, redSpymaster, blueSpymaster, activePlayers);
+    const isHostActivePlayer = activePlayers.some((player) => player.id === hostPlayerId);
+
+    this.assertCanStart(redPlayers, bluePlayers, redSpymaster, blueSpymaster, activePlayers, hostPlayerId);
 
     const words = await this.loadWords(dictionaryCodes, input.difficulty);
     const firstTeam = randomInt(0, 2) === 0 ? Team.RED : Team.BLUE;
@@ -138,6 +140,13 @@ export class GameService {
     const generatedCards = this.boardGeneratorService.generate(words, firstTeam);
 
     await this.prisma.$transaction(async (tx) => {
+      if (isHostActivePlayer && !hostPlayer.isReady) {
+        await tx.player.update({
+          where: { id: hostPlayerId },
+          data: { isReady: true }
+        });
+      }
+
       const game = await tx.game.create({
         data: {
           roomId: room.id,
@@ -466,7 +475,8 @@ export class GameService {
     bluePlayers: Player[],
     redSpymaster: Player | null,
     blueSpymaster: Player | null,
-    activePlayers: Player[]
+    activePlayers: Player[],
+    hostPlayerId: string
   ): void {
     if (redPlayers.length === 0) {
       throw new ApiError(HttpStatus.BAD_REQUEST, 'VALIDATION_ERROR', 'В красной команде должен быть игрок');
@@ -484,7 +494,7 @@ export class GameService {
       throw new ApiError(HttpStatus.BAD_REQUEST, 'VALIDATION_ERROR', 'В синей команде нужен капитан');
     }
 
-    if (activePlayers.some((player) => !player.isReady)) {
+    if (activePlayers.some((player) => player.id !== hostPlayerId && !player.isReady)) {
       throw new ApiError(HttpStatus.BAD_REQUEST, 'VALIDATION_ERROR', 'Все активные игроки должны быть готовы');
     }
   }

@@ -153,7 +153,8 @@ Payload:
 Rules:
 
 - only host;
-- all non-spectator players ready;
+- all non-spectator players except host ready;
+- host pressing `room:start-game` counts as host ready;
 - red and blue teams have players;
 - both teams have spymasters;
 - enough words in dictionaries.

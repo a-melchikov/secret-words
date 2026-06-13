@@ -765,7 +765,7 @@ input:focus-visible {
 }
 
 .game-card.card-pop {
-  animation: card-open-pop 520ms ease;
+  animation: card-open-pop 620ms cubic-bezier(0.19, 1, 0.22, 1);
 }
 
 .card-hidden {
@@ -913,15 +913,18 @@ input:focus-visible {
 
 @keyframes card-open-pop {
   0% {
-    transform: scale(0.94);
+    filter: brightness(0.94) saturate(0.9);
+    transform: perspective(520px) rotateX(16deg) scale(0.92);
   }
 
-  55% {
-    transform: scale(1.035);
+  48% {
+    filter: brightness(1.08) saturate(1.08);
+    transform: perspective(520px) rotateX(-4deg) scale(1.045);
   }
 
   100% {
-    transform: scale(1);
+    filter: brightness(1) saturate(1);
+    transform: perspective(520px) rotateX(0deg) scale(1);
   }
 }
 
@@ -1411,7 +1414,7 @@ input:focus-visible {
   gap: 0;
   aspect-ratio: 1 / 0.76;
   padding: clamp(6px, 0.85vw, 12px);
-  border: 1px solid rgba(15, 23, 42, 0.1);
+  border: 1px solid rgba(15, 23, 42, 0.11);
   border-radius: clamp(10px, 1.2vw, 16px);
   background:
     linear-gradient(180deg, rgba(255, 255, 255, 0.95), rgba(248, 250, 252, 0.95)),
@@ -1419,7 +1422,22 @@ input:focus-visible {
   box-shadow:
     0 9px 22px rgba(15, 23, 42, 0.08),
     inset 0 1px 0 rgba(255, 255, 255, 0.8);
+  overflow: hidden;
   transform: translateZ(0);
+  transform-style: preserve-3d;
+}
+
+.game-card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: inherit;
+  background:
+    radial-gradient(circle at 18% 14%, rgba(255, 255, 255, 0.7), transparent 32%),
+    linear-gradient(135deg, rgba(255, 255, 255, 0.4), transparent 48%);
+  opacity: 0.74;
+  pointer-events: none;
 }
 
 .game-card:not(:disabled):hover {
@@ -1436,6 +1454,8 @@ input:focus-visible {
 
 .game-card span {
   display: -webkit-box;
+  position: relative;
+  z-index: 1;
   max-width: 100%;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -1453,44 +1473,48 @@ input:focus-visible {
 .game-card.card-revealed {
   border-width: 1px;
   box-shadow:
-    0 12px 28px rgba(15, 23, 42, 0.12),
-    inset 0 0 0 1px rgba(255, 255, 255, 0.26);
+    0 14px 30px rgba(15, 23, 42, 0.14),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.28),
+    inset 0 -18px 28px rgba(15, 23, 42, 0.08);
 }
 
 .card-hidden {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.98), rgba(241, 246, 249, 0.98)),
+    #ffffff;
   color: #1f2937;
 }
 
 .card-red {
-  border-color: rgba(229, 72, 77, 0.22);
+  border-color: rgba(229, 72, 77, 0.44);
   background:
-    linear-gradient(180deg, rgba(255, 248, 248, 0.98), rgba(255, 232, 232, 0.98)),
-    var(--red-soft);
-  color: #8f1d24;
+    radial-gradient(circle at 20% 10%, rgba(255, 255, 255, 0.72), transparent 30%),
+    linear-gradient(160deg, #fff2f2 0%, #ffc8cb 45%, #e5484d 125%);
+  color: #7c1f24;
 }
 
 .card-blue {
-  border-color: rgba(47, 111, 237, 0.24);
+  border-color: rgba(47, 111, 237, 0.46);
   background:
-    linear-gradient(180deg, rgba(248, 251, 255, 0.98), rgba(230, 240, 255, 0.98)),
-    var(--blue-soft);
-  color: #214a9f;
+    radial-gradient(circle at 20% 10%, rgba(255, 255, 255, 0.72), transparent 30%),
+    linear-gradient(160deg, #f1f7ff 0%, #bdd5ff 46%, #2f6fed 125%);
+  color: #153f91;
 }
 
 .card-neutral {
-  border-color: rgba(100, 116, 139, 0.18);
+  border-color: rgba(100, 116, 139, 0.36);
   background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.98), rgba(231, 233, 238, 0.98)),
-    var(--neutral);
-  color: #374151;
+    radial-gradient(circle at 20% 10%, rgba(255, 255, 255, 0.7), transparent 30%),
+    linear-gradient(160deg, #f8fafc 0%, #dfe4ea 52%, #c7ced8 120%);
+  color: #334155;
 }
 
 .card-assassin {
-  border-color: rgba(45, 49, 66, 0.34);
+  border-color: rgba(45, 49, 66, 0.58);
   background:
-    linear-gradient(145deg, #4c5268 0%, #2d3142 58%, #181b26 100%),
-    var(--assassin);
-  color: #fff7ed;
+    radial-gradient(circle at 22% 14%, rgba(255, 255, 255, 0.2), transparent 28%),
+    linear-gradient(145deg, #5c637b 0%, #2d3142 54%, #151823 100%);
+  color: #fff8ed;
 }
 
 .game-side-rail {
@@ -1545,13 +1569,13 @@ input:focus-visible {
 
 .game-shell .player-row {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) repeat(4, auto);
+  grid-template-columns: auto minmax(0, 1fr) repeat(5, auto);
   gap: 6px;
   min-height: 30px;
-  padding: 4px 6px;
-  border-color: rgba(30, 41, 59, 0.08);
-  border-radius: 10px;
-  background: rgba(248, 250, 252, 0.76);
+  padding: 3px 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   font-size: 12px;
 }
 
@@ -1599,13 +1623,6 @@ input:focus-visible {
   color: var(--primary);
   font-size: 11px;
   font-weight: 900;
-}
-
-.presence-wrap {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 14px;
 }
 
 .game-shell .color-swatch {
@@ -1977,6 +1994,7 @@ input:focus-visible {
 @media (prefers-reduced-motion: reduce) {
   .connection-dot,
   .presence-dot,
+  .game-card.card-pop,
   .copy-toast,
   .player-presence-online,
   .player-presence-offline,
@@ -2154,7 +2172,7 @@ input:focus-visible {
   }
 
   .game-shell .player-row {
-    grid-template-columns: auto minmax(0, 1fr) repeat(4, auto);
+    grid-template-columns: auto minmax(0, 1fr) repeat(5, auto);
     gap: 5px;
     min-height: 28px;
   }
