@@ -291,7 +291,21 @@ export function LobbyPage(): JSX.Element {
       <div className="lobby-title-row">
         <div>
           <p className="eyebrow">Приватная комната</p>
-          <h1>Комната {displayedRoomCode}</h1>
+          <div className="room-heading-row">
+            <h1>
+              Комната <span className="room-code-accent">{displayedRoomCode}</span>
+            </h1>
+            <button
+              aria-label="Скопировать ссылку на комнату"
+              className="button icon-button copy-room-button"
+              disabled={!inviteUrl}
+              title="Скопировать ссылку"
+              type="button"
+              onClick={handleCopyInviteLink}
+            >
+              <CopyIcon />
+            </button>
+          </div>
         </div>
         <span
           aria-label={`Статус соединения: ${socketStatusLabels[socketStatus]}`}
@@ -306,13 +320,6 @@ export function LobbyPage(): JSX.Element {
       {roomState && (
         <>
           <div className="lobby-control-panel">
-            <div className="invite-row lobby-invite-row">
-              <input aria-label="Ссылка приглашения" readOnly value={inviteUrl} />
-              <button className="button" disabled={!inviteUrl} type="button" onClick={handleCopyInviteLink}>
-                Скопировать ссылку
-              </button>
-            </div>
-
             <div className="lobby-actions">
               <div className="lobby-primary-actions">
                 <button className="button primary" type="button" onClick={handleSetReady}>
@@ -325,14 +332,14 @@ export function LobbyPage(): JSX.Element {
                 )}
               </div>
               <button
-                aria-label="Выйти из лобби"
-                className="button subtle icon-button"
+                aria-label="Выйти из комнаты"
+                className="button danger-icon-button icon-button"
                 disabled={isLeaving}
-                title="Выйти из лобби"
+                title="Выйти из комнаты"
                 type="button"
                 onClick={handleLeaveLobby}
               >
-                {isLeaving ? '…' : '↩'}
+                {isLeaving ? '…' : <ExitIcon />}
               </button>
             </div>
           </div>
@@ -374,6 +381,50 @@ export function LobbyPage(): JSX.Element {
         </>
       )}
     </section>
+  );
+}
+
+function CopyIcon(): JSX.Element {
+  return (
+    <svg aria-hidden="true" className="icon-svg" focusable="false" viewBox="0 0 24 24">
+      <path
+        d="M8 8.6a3.7 3.7 0 0 1 5.2 0l1.1 1.1"
+        fill="none"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeWidth="2"
+      />
+      <path
+        d="M10.7 14.3a3.7 3.7 0 0 1-5.2 0l-1.1-1.1a3.7 3.7 0 0 1 5.2-5.2l.9.9"
+        fill="none"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeWidth="2"
+      />
+      <path
+        d="M13.3 9.7a3.7 3.7 0 0 1 5.2 0l1.1 1.1a3.7 3.7 0 0 1-5.2 5.2l-.9-.9"
+        fill="none"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeWidth="2"
+      />
+    </svg>
+  );
+}
+
+function ExitIcon(): JSX.Element {
+  return (
+    <svg aria-hidden="true" className="icon-svg" focusable="false" viewBox="0 0 24 24">
+      <path
+        d="M10 5H7.5A2.5 2.5 0 0 0 5 7.5v9A2.5 2.5 0 0 0 7.5 19H10"
+        fill="none"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeWidth="2"
+      />
+      <path d="M13 8l-4 4 4 4" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" />
+      <path d="M9 12h10" fill="none" stroke="currentColor" strokeLinecap="round" strokeWidth="2" />
+    </svg>
   );
 }
 

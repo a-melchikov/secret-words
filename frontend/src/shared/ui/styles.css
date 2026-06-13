@@ -200,6 +200,26 @@ input:focus-visible {
   line-height: 1;
 }
 
+.button.danger-icon-button {
+  border-color: rgba(229, 72, 77, 0.32);
+  background: rgba(255, 232, 232, 0.92);
+  color: #b4232a;
+}
+
+.button.danger-icon-button:hover:not(:disabled) {
+  border-color: rgba(229, 72, 77, 0.58);
+  background: #ffe1e1;
+  box-shadow:
+    0 12px 24px rgba(180, 35, 42, 0.15),
+    0 0 0 3px rgba(229, 72, 77, 0.1);
+}
+
+.icon-svg {
+  width: 20px;
+  height: 20px;
+  flex: 0 0 auto;
+}
+
 .button.compact {
   min-height: 34px;
   padding: 0 10px;
@@ -349,6 +369,51 @@ input:focus-visible {
   margin-bottom: 8px;
 }
 
+.room-heading-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.room-heading-row h1 {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.room-code-accent {
+  display: inline-flex;
+  align-items: center;
+  min-height: 48px;
+  padding: 0 14px;
+  border: 1px solid rgba(47, 111, 237, 0.18);
+  border-radius: 16px;
+  background:
+    linear-gradient(135deg, rgba(230, 240, 255, 0.96), rgba(236, 253, 245, 0.92)),
+    var(--surface-elevated);
+  box-shadow:
+    0 12px 28px rgba(47, 111, 237, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.82);
+  color: #214a9f;
+  font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  font-weight: 950;
+  letter-spacing: 0;
+}
+
+.copy-room-button {
+  color: var(--accent);
+}
+
+.copy-room-button:hover:not(:disabled) {
+  border-color: rgba(47, 111, 237, 0.42);
+  background: var(--blue-soft);
+  box-shadow:
+    0 12px 24px rgba(47, 111, 237, 0.14),
+    0 0 0 3px rgba(47, 111, 237, 0.08);
+}
+
 .lobby-connection-dot {
   width: 14px;
   height: 14px;
@@ -395,28 +460,6 @@ input:focus-visible {
   color: var(--muted);
   font-size: 12px;
   font-weight: 900;
-}
-
-.invite-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 8px;
-  width: min(720px, 100%);
-}
-
-.lobby-invite-row {
-  width: 100%;
-}
-
-.invite-row input {
-  width: 100%;
-  min-height: 40px;
-  padding: 0 12px;
-  border: 1px solid rgba(23, 32, 51, 0.12);
-  border-radius: 12px;
-  background: #ffffff;
-  color: #344054;
-  font: inherit;
 }
 
 .lobby-actions {
@@ -863,6 +906,49 @@ input:focus-visible {
   }
 }
 
+@keyframes presence-online-pulse {
+  0%,
+  100% {
+    box-shadow:
+      0 0 0 3px rgba(15, 118, 110, 0.14),
+      0 0 0 0 rgba(15, 118, 110, 0.3);
+  }
+
+  50% {
+    box-shadow:
+      0 0 0 4px rgba(15, 118, 110, 0.2),
+      0 0 0 8px rgba(15, 118, 110, 0);
+  }
+}
+
+@keyframes presence-pending-pulse {
+  0%,
+  100% {
+    box-shadow:
+      0 0 0 3px rgba(245, 158, 11, 0.14),
+      0 0 0 0 rgba(245, 158, 11, 0.34);
+  }
+
+  50% {
+    box-shadow:
+      0 0 0 4px rgba(245, 158, 11, 0.22),
+      0 0 0 8px rgba(245, 158, 11, 0);
+  }
+}
+
+@keyframes presence-offline-pulse {
+  0%,
+  100% {
+    opacity: 0.58;
+    box-shadow: 0 0 0 3px rgba(179, 122, 130, 0.12);
+  }
+
+  50% {
+    opacity: 1;
+    box-shadow: 0 0 0 5px rgba(179, 122, 130, 0.18);
+  }
+}
+
 .activity-panel {
   display: grid;
   gap: 14px;
@@ -1129,17 +1215,20 @@ input:focus-visible {
 .connection-connected,
 .presence-online {
   background: var(--primary);
+  animation: presence-online-pulse 2.2s ease-in-out infinite;
 }
 
 .connection-connecting,
 .connection-reconnecting {
   background: #f59e0b;
+  animation: presence-pending-pulse 1.25s ease-in-out infinite;
 }
 
 .connection-disconnected,
 .connection-auth-error,
 .presence-offline {
-  background: #94a3b8;
+  background: #b37a82;
+  animation: presence-offline-pulse 2.8s ease-in-out infinite;
 }
 
 .game-toast {
@@ -1653,12 +1742,22 @@ input:focus-visible {
     padding: 12px;
   }
 
-  .invite-row {
-    grid-template-columns: 1fr;
-  }
-
   .lobby-title-row {
     align-items: flex-end;
+  }
+
+  .room-heading-row {
+    gap: 8px;
+  }
+
+  .room-heading-row h1 {
+    gap: 8px;
+  }
+
+  .room-code-accent {
+    min-height: 40px;
+    padding: 0 10px;
+    border-radius: 13px;
   }
 
   .lobby-control-panel,
@@ -1764,6 +1863,14 @@ input:focus-visible {
     bottom: 12px;
     left: 12px;
     max-width: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .connection-dot,
+  .presence-dot,
+  .copy-toast {
+    animation: none;
   }
 }
 
