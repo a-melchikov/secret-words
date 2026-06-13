@@ -806,7 +806,6 @@ function GameCard({
       onClick={() => onRequestReveal(card)}
     >
       <span>{card.word}</span>
-      {card.cardType && <small>{cardTypeLabel(card.cardType)}</small>}
     </button>
   );
 }
