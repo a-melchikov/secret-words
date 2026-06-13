@@ -322,11 +322,15 @@ export function LobbyPage(): JSX.Element {
           <div className="lobby-control-panel">
             <div className="lobby-actions">
               <div className="lobby-primary-actions">
-                <button className="button primary" type="button" onClick={handleSetReady}>
+                <button
+                  className={`button ready-button ${roomState.me.isReady ? 'ready-button-active' : ''}`}
+                  type="button"
+                  onClick={handleSetReady}
+                >
                   {roomState.me.isReady ? 'Не готов' : 'Готов'}
                 </button>
                 {roomState.me.isHost && (
-                  <button className="button primary" type="button" onClick={handleStartGame}>
+                  <button className="button start-game-button" type="button" onClick={handleStartGame}>
                     Начать игру
                   </button>
                 )}
@@ -533,25 +537,24 @@ function PlayerRows({
   onSetSpymaster
 }: PlayerRowsProps): JSX.Element {
   if (players.length === 0) {
-    return <p className="empty-text">Пока пусто</p>;
+    return <div className="players-list players-list-empty" aria-hidden="true" />;
   }
 
   return (
     <div className="players-list">
       {players.map((player) => (
         <div className="player-row lobby-player-row" key={player.id}>
-          <span className={`color-swatch color-${player.color}`} />
+          <span
+            aria-label={player.isOnline ? 'В сети' : 'Не в сети'}
+            className={`color-swatch color-${player.color} ${
+              player.isOnline ? 'player-presence-online' : 'player-presence-offline'
+            }`}
+            role="img"
+            title={player.isOnline ? 'В сети' : 'Не в сети'}
+          />
           <span className="player-name">
             {player.displayName}
             {player.id === currentPlayerId && <span className="you-marker">вы</span>}
-          </span>
-          <span
-            aria-label={player.isOnline ? 'В сети' : 'Не в сети'}
-            className="presence-wrap"
-            role="img"
-            title={player.isOnline ? 'В сети' : 'Не в сети'}
-          >
-            <span className={`presence-dot ${player.isOnline ? 'presence-online' : 'presence-offline'}`} />
           </span>
           {player.isHost && <span className="mini-badge mini-badge-host">ведущий</span>}
           {player.role === 'SPYMASTER' && <span className="mini-badge">капитан</span>}

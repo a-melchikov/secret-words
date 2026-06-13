@@ -214,6 +214,13 @@ input:focus-visible {
     0 0 0 3px rgba(229, 72, 77, 0.1);
 }
 
+.copy-room-button:hover:not(:disabled) .icon-svg,
+.copy-room-button:focus-visible .icon-svg,
+.danger-icon-button:hover:not(:disabled) .icon-svg,
+.danger-icon-button:focus-visible .icon-svg {
+  animation: icon-side-wiggle 410ms ease;
+}
+
 .icon-svg {
   width: 20px;
   height: 20px;
@@ -298,6 +305,7 @@ input:focus-visible {
 }
 
 .color-swatch {
+  position: relative;
   display: inline-block;
   width: 14px;
   height: 14px;
@@ -386,20 +394,19 @@ input:focus-visible {
 .room-code-accent {
   display: inline-flex;
   align-items: center;
-  min-height: 48px;
-  padding: 0 14px;
-  border: 1px solid rgba(47, 111, 237, 0.18);
-  border-radius: 16px;
-  background:
-    linear-gradient(135deg, rgba(230, 240, 255, 0.96), rgba(236, 253, 245, 0.92)),
-    var(--surface-elevated);
-  box-shadow:
-    0 12px 28px rgba(47, 111, 237, 0.12),
-    inset 0 1px 0 rgba(255, 255, 255, 0.82);
-  color: #214a9f;
+  min-height: 42px;
+  padding: 0 2px 3px;
+  background: linear-gradient(110deg, var(--accent), var(--primary));
+  background-clip: text;
+  color: transparent;
   font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
   font-weight: 950;
   letter-spacing: 0;
+  text-shadow: 0 10px 28px rgba(47, 111, 237, 0.18);
+  text-decoration: underline;
+  text-decoration-color: rgba(15, 118, 110, 0.22);
+  text-decoration-thickness: 0.12em;
+  text-underline-offset: 0.16em;
 }
 
 .copy-room-button {
@@ -422,8 +429,8 @@ input:focus-visible {
 
 .lobby-control-panel {
   display: grid;
-  gap: 12px;
-  padding: 14px;
+  gap: 10px;
+  padding: 10px;
   border: 1px solid var(--border);
   border-radius: 18px;
   background: rgba(255, 255, 255, 0.82);
@@ -474,6 +481,32 @@ input:focus-visible {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+.ready-button {
+  border-color: rgba(15, 118, 110, 0.24);
+  background: rgba(236, 253, 245, 0.92);
+  color: var(--primary-strong);
+}
+
+.ready-button.ready-button-active {
+  border-color: rgba(23, 32, 51, 0.14);
+  background: rgba(248, 251, 253, 0.92);
+  color: var(--muted);
+}
+
+.start-game-button {
+  border-color: rgba(47, 111, 237, 0.28);
+  background: linear-gradient(180deg, var(--accent), #214a9f);
+  color: #ffffff;
+  box-shadow: 0 12px 26px rgba(47, 111, 237, 0.18);
+}
+
+.start-game-button:hover:not(:disabled) {
+  border-color: rgba(47, 111, 237, 0.54);
+  box-shadow:
+    0 16px 32px rgba(47, 111, 237, 0.22),
+    0 0 0 3px rgba(47, 111, 237, 0.1);
 }
 
 .socket-banner {
@@ -570,6 +603,10 @@ input:focus-visible {
   display: grid;
   gap: 8px;
   width: min(640px, 100%);
+}
+
+.players-list-empty {
+  min-height: 0;
 }
 
 .player-row {
@@ -906,6 +943,25 @@ input:focus-visible {
   }
 }
 
+@keyframes icon-side-wiggle {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+
+  28% {
+    transform: translateX(-2px);
+  }
+
+  56% {
+    transform: translateX(2px);
+  }
+
+  78% {
+    transform: translateX(-1px);
+  }
+}
+
 @keyframes presence-online-pulse {
   0%,
   100% {
@@ -918,6 +974,32 @@ input:focus-visible {
     box-shadow:
       0 0 0 4px rgba(15, 118, 110, 0.2),
       0 0 0 8px rgba(15, 118, 110, 0);
+  }
+}
+
+@keyframes player-presence-glow {
+  0%,
+  100% {
+    box-shadow:
+      0 0 0 2px rgba(255, 255, 255, 0.94),
+      0 0 0 4px rgba(15, 118, 110, 0.16);
+  }
+
+  50% {
+    box-shadow:
+      0 0 0 2px rgba(255, 255, 255, 0.96),
+      0 0 0 7px rgba(15, 118, 110, 0);
+  }
+}
+
+@keyframes player-presence-offline {
+  0%,
+  100% {
+    opacity: 0.52;
+  }
+
+  50% {
+    opacity: 0.78;
   }
 }
 
@@ -1531,6 +1613,28 @@ input:focus-visible {
   height: 10px;
 }
 
+.player-presence-online {
+  animation: player-presence-glow 2.15s ease-in-out infinite;
+}
+
+.player-presence-offline {
+  background: #b37a82;
+  border-color: rgba(180, 35, 42, 0.22);
+  opacity: 0.64;
+  animation: player-presence-offline 2.8s ease-in-out infinite;
+}
+
+.player-presence-offline::after {
+  content: "";
+  position: absolute;
+  inset: 50% auto auto 50%;
+  width: 18px;
+  height: 2px;
+  border-radius: 999px;
+  background: rgba(180, 35, 42, 0.86);
+  transform: translate(-50%, -50%) rotate(-38deg);
+}
+
 .action-chip {
   min-height: 24px;
   padding: 0 7px;
@@ -1755,9 +1859,8 @@ input:focus-visible {
   }
 
   .room-code-accent {
-    min-height: 40px;
-    padding: 0 10px;
-    border-radius: 13px;
+    min-height: 34px;
+    padding-bottom: 2px;
   }
 
   .lobby-control-panel,
@@ -1771,9 +1874,9 @@ input:focus-visible {
   }
 
   .lobby-actions {
-    align-items: stretch;
+    align-items: center;
     display: grid;
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr) auto;
   }
 
   .lobby-primary-actions {
@@ -1835,6 +1938,11 @@ input:focus-visible {
     min-height: 32px;
   }
 
+  .lobby-control-panel .danger-icon-button {
+    width: 44px;
+    min-width: 44px;
+  }
+
   .chat-form {
     grid-template-columns: 1fr;
   }
@@ -1869,7 +1977,13 @@ input:focus-visible {
 @media (prefers-reduced-motion: reduce) {
   .connection-dot,
   .presence-dot,
-  .copy-toast {
+  .copy-toast,
+  .player-presence-online,
+  .player-presence-offline,
+  .copy-room-button:hover:not(:disabled) .icon-svg,
+  .copy-room-button:focus-visible .icon-svg,
+  .danger-icon-button:hover:not(:disabled) .icon-svg,
+  .danger-icon-button:focus-visible .icon-svg {
     animation: none;
   }
 }
