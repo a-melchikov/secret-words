@@ -444,6 +444,35 @@ input:focus-visible {
   background: #ffffff;
 }
 
+.join-team-panel {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: min(720px, 100%);
+  padding: 14px;
+  border: 1px solid #bfdbfe;
+  border-radius: 8px;
+  background: #eff6ff;
+}
+
+.join-team-panel h2 {
+  margin: 0 0 4px;
+  color: #111827;
+  font-size: 20px;
+}
+
+.join-team-panel p {
+  margin: 0;
+  color: #374151;
+}
+
+.join-team-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .game-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 300px;
@@ -856,9 +885,14 @@ input:focus-visible {
 
   .room-meta,
   .score-row,
+  .join-team-actions,
   .lobby-actions,
   .panel-tabs {
     gap: 8px;
+  }
+
+  .join-team-panel {
+    display: grid;
   }
 
   .room-meta span,

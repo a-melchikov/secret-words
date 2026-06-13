@@ -1,5 +1,15 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
-import { GameEventType, PlayerRole, Prisma, RoomStatus, Team, TurnPhase, type Player, type Room } from '@prisma/client';
+import {
+  GameEventType,
+  GameStatus,
+  PlayerRole,
+  Prisma,
+  RoomStatus,
+  Team,
+  TurnPhase,
+  type Player,
+  type Room
+} from '@prisma/client';
 import { randomInt } from 'node:crypto';
 import { ApiError } from '../common/errors/api-error';
 import { SecretsService } from '../common/security/secrets.service';
@@ -151,8 +161,8 @@ export class RoomsService {
       throw new ApiError(HttpStatus.NOT_FOUND, 'ROOM_NOT_FOUND', 'Комната не найдена');
     }
 
-    if (room.status !== RoomStatus.LOBBY) {
-      throw new ApiError(HttpStatus.CONFLICT, 'ROOM_NOT_IN_LOBBY', 'Комната уже не в лобби');
+    if (room.status !== RoomStatus.LOBBY && room.status !== RoomStatus.IN_PROGRESS) {
+      throw new ApiError(HttpStatus.CONFLICT, 'ROOM_NOT_IN_LOBBY', 'Комната уже завершена');
     }
 
     const passwordMatches = await this.secretsService.verifyPassword(password, room.passwordHash);
@@ -187,10 +197,12 @@ export class RoomsService {
         await tx.gameEvent.create({
           data: {
             roomId: room.id,
+            gameId: room.currentGameId,
             playerId: createdPlayer.id,
             type: GameEventType.PLAYER_JOINED,
             payload: {
-              displayName: createdPlayer.displayName
+              displayName: createdPlayer.displayName,
+              joinedDuringGame: room.status === RoomStatus.IN_PROGRESS
             }
           }
         });
@@ -419,7 +431,16 @@ export class RoomsService {
   }
 
   async changeTeam(roomCode: string, playerId: string, team: Team | null): Promise<RoomStateResponse> {
-    const { room, player } = await this.assertLobbyPlayer(roomCode, playerId);
+    const { room, player } = await this.assertPlayerInRoom(roomCode, playerId);
+
+    if (room.status === RoomStatus.IN_PROGRESS) {
+      return this.changeTeamDuringGame(room, player, team);
+    }
+
+    if (room.status !== RoomStatus.LOBBY) {
+      throw new ApiError(HttpStatus.CONFLICT, 'ROOM_NOT_IN_LOBBY', 'Сейчас нельзя менять команду');
+    }
+
     const nextRole =
       team === null
         ? PlayerRole.SPECTATOR
@@ -451,6 +472,66 @@ export class RoomsService {
     ]);
 
     return this.buildRoomStateForPlayer(room.code, playerId);
+  }
+
+  private async changeTeamDuringGame(room: Room, player: Player, team: Team | null): Promise<RoomStateResponse> {
+    if (team === null) {
+      throw new ApiError(HttpStatus.CONFLICT, 'ROOM_NOT_IN_LOBBY', 'Во время игры можно выбрать только команду');
+    }
+
+    if (player.role !== PlayerRole.PLAYER || player.team !== null) {
+      throw new ApiError(HttpStatus.CONFLICT, 'ROOM_NOT_IN_LOBBY', 'Во время игры нельзя менять команду повторно');
+    }
+
+    if (!room.currentGameId) {
+      throw new ApiError(HttpStatus.CONFLICT, 'GAME_NOT_STARTED', 'Партия не найдена');
+    }
+
+    const game = await this.prisma.game.findUnique({
+      where: { id: room.currentGameId },
+      select: {
+        id: true,
+        status: true,
+        startedAt: true
+      }
+    });
+
+    if (!game || game.status !== GameStatus.IN_PROGRESS) {
+      throw new ApiError(HttpStatus.CONFLICT, 'GAME_NOT_STARTED', 'Партия не активна');
+    }
+
+    if (player.createdAt < game.startedAt) {
+      throw new ApiError(HttpStatus.CONFLICT, 'ROOM_NOT_IN_LOBBY', 'Выбор команды во время игры доступен только новым игрокам');
+    }
+
+    await this.prisma.$transaction([
+      this.prisma.player.update({
+        where: { id: player.id },
+        data: {
+          team,
+          role: PlayerRole.PLAYER,
+          isReady: false
+        }
+      }),
+      this.prisma.room.update({
+        where: { id: room.id },
+        data: { lastActivityAt: new Date() }
+      }),
+      this.prisma.gameEvent.create({
+        data: {
+          roomId: room.id,
+          gameId: game.id,
+          playerId: player.id,
+          type: GameEventType.TEAM_CHANGED,
+          payload: {
+            team,
+            joinedDuringGame: true
+          }
+        }
+      })
+    ]);
+
+    return this.buildRoomStateForPlayer(room.code, player.id);
   }
 
   async becomeSpymaster(roomCode: string, playerId: string, team: Team): Promise<RoomStateResponse> {

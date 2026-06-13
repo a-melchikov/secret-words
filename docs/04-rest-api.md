@@ -102,6 +102,13 @@ Response:
 
 Войти в комнату.
 
+Разрешено для комнат в статусах:
+
+- `LOBBY`;
+- `IN_PROGRESS`.
+
+Если комната уже в игре, игрок создаётся как обычный `PLAYER` без команды и после входа выбирает команду на GamePage.
+
 Request:
 
 ```json
@@ -132,6 +139,8 @@ Response:
   "sessionToken": "token"
 }
 ```
+
+Для late join поле `room.status` будет `IN_PROGRESS`.
 
 ## POST /api/rooms/:code/reconnect
 

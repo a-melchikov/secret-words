@@ -86,7 +86,10 @@ Payload:
 
 Rules:
 
-- only in lobby.
+- in lobby: player can choose team or become spectator with `team: null`;
+- during game: only a newly joined `PLAYER` without team can choose `RED` or `BLUE`;
+- during game: team choice is one-time;
+- during game: `team: null` is rejected.
 
 ### room:become-spymaster
 

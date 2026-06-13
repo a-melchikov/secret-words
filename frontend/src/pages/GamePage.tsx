@@ -300,6 +300,8 @@ export function GamePage(): JSX.Element {
     isCurrentSpymaster &&
     (currentTurn?.phase === 'WAITING_FOR_GUESSER' || (currentTurn?.phase === 'GUESSING' && currentGuesser?.isOnline === false));
   const isSelectedGuesser = currentTurn?.guesserPlayerId === roomState.me.id;
+  const needsTeamSelection =
+    roomState.room.status === 'IN_PROGRESS' && roomState.me.role === 'PLAYER' && roomState.me.team === null;
   const remainingGuesses =
     currentTurn?.hintCount === null || currentTurn?.hintCount === undefined
       ? null
@@ -332,6 +334,12 @@ export function GamePage(): JSX.Element {
 
   function handleSetSpymaster(selectedPlayerId: string, team: Team): void {
     emitGameAction<RoomStateResponse>('room:set-spymaster', { playerId: selectedPlayerId, team });
+  }
+
+  function handleChooseTeam(team: Team): void {
+    emitGameAction<RoomStateResponse>('room:change-team', { team }, () => {
+      setActionMessage(`Вы присоединились к команде: ${teamLabel(team)}`);
+    });
   }
 
   function handleGiveHint(event: FormEvent<HTMLFormElement>): void {
@@ -415,6 +423,33 @@ export function GamePage(): JSX.Element {
         <span>Ход: {teamLabel(game.currentTeam)}</span>
         <span>Роль: {roleLabel(roomState.me)}</span>
       </div>
+
+      {needsTeamSelection && (
+        <section className="join-team-panel">
+          <div>
+            <h2>Выберите команду</h2>
+            <p>Вы вошли во время партии. После выбора команды капитан сможет выбрать вас угадывающим.</p>
+          </div>
+          <div className="join-team-actions">
+            <button
+              className="button primary"
+              disabled={socketStatus !== 'connected'}
+              type="button"
+              onClick={() => handleChooseTeam('RED')}
+            >
+              За красных
+            </button>
+            <button
+              className="button primary"
+              disabled={socketStatus !== 'connected'}
+              type="button"
+              onClick={() => handleChooseTeam('BLUE')}
+            >
+              За синих
+            </button>
+          </div>
+        </section>
+      )}
 
       {game.status === 'FINISHED' && (
         <section className="finished-panel">

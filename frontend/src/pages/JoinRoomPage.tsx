@@ -88,7 +88,7 @@ export function JoinRoomPage(): JSX.Element {
         playerId: response.player.id,
         sessionToken: response.sessionToken
       });
-      navigate(`/rooms/${response.room.code}/lobby`);
+      navigate(`/rooms/${response.room.code}/${response.room.status === 'IN_PROGRESS' ? 'game' : 'lobby'}`);
     } catch (caughtError) {
       setSubmitError(caughtError instanceof RoomsApiError ? caughtError.message : 'Не удалось войти в комнату');
     } finally {
