@@ -1,9 +1,11 @@
 import { Link } from 'react-router-dom';
+import { HomeHeroScene } from '../shared/ui/HomeHeroScene';
 import { RulesButton } from '../shared/ui/RulesModal';
 
 export function HomePage(): JSX.Element {
   return (
-    <section className="page-section">
+    <section className="home-hero page-section">
+      <HomeHeroScene />
       <div className="intro">
         <p className="eyebrow">Онлайн-игра для друзей</p>
         <h1>Секретные слова</h1>
