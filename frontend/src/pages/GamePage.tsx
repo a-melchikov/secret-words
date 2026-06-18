@@ -1115,7 +1115,7 @@ function cardTypeLabel(cardType: CardType): string {
     RED: 'красная',
     BLUE: 'синяя',
     NEUTRAL: 'нейтральная',
-    ASSASSIN: 'убийца'
+    ASSASSIN: 'чёрная'
   };
 
   return labels[cardType];
@@ -1124,7 +1124,7 @@ function cardTypeLabel(cardType: CardType): string {
 function finishReasonLabel(reason: GameResultReason): string {
   const labels: Record<GameResultReason, string> = {
     ALL_TEAM_CARDS_REVEALED: 'Открыты все карточки команды',
-    ASSASSIN_REVEALED: 'Открыта карточка убийцы',
+    ASSASSIN_REVEALED: 'Открыта чёрная карта',
     MANUAL_END: 'Игра завершена вручную',
     ABANDONED: 'Игра прервана'
   };

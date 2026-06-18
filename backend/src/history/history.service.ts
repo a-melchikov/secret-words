@@ -244,7 +244,7 @@ export class HistoryService {
       RED: 'красная',
       BLUE: 'синяя',
       NEUTRAL: 'нейтральная',
-      ASSASSIN: 'убийца'
+      ASSASSIN: 'чёрная'
     };
 
     return cardType ? labels[cardType] : 'тип открыт';
@@ -253,7 +253,7 @@ export class HistoryService {
   private finishReasonLabel(reason: GameResultReason | null): string {
     const labels: Record<GameResultReason, string> = {
       ALL_TEAM_CARDS_REVEALED: 'открыты все карточки команды',
-      ASSASSIN_REVEALED: 'открыт убийца',
+      ASSASSIN_REVEALED: 'открыта чёрная карта',
       MANUAL_END: 'игра завершена вручную',
       ABANDONED: 'игра прервана'
     };

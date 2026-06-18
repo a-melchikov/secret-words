@@ -5,7 +5,7 @@ type ThreeObject = import('three').Object3D;
 type ThreeMaterial = import('three').Material;
 type ThreeMeshStandardMaterial = import('three').MeshStandardMaterial;
 
-type CardTone = 'red' | 'blue' | 'neutral' | 'blank';
+type CardTone = 'red' | 'blue' | 'neutral' | 'blank' | 'black';
 
 const CARD_TONES: CardTone[] = [
   'blank',
@@ -20,7 +20,7 @@ const CARD_TONES: CardTone[] = [
   'blank',
   'red',
   'blank',
-  'neutral',
+  'black',
   'blank',
   'blank',
   'blank',
@@ -36,10 +36,11 @@ const CARD_TONES: CardTone[] = [
 ];
 
 const CARD_COLORS: Record<CardTone, string> = {
-  blank: '#f8fbfd',
+  blank: '#e6edf3',
   blue: '#6e9bf2',
-  neutral: '#d8dee8',
-  red: '#f07a7e'
+  neutral: '#cbd5e1',
+  red: '#f07a7e',
+  black: '#4a5063'
 };
 
 const TOKEN_COLORS = ['#2f6fed', '#2f6fed', '#e5484d', '#e5484d', '#0f766e'];
@@ -115,8 +116,8 @@ function setupHeroScene(THREE: ThreeModule, container: HTMLDivElement, onWebGlEr
   renderer.domElement.className = 'home-hero-canvas';
   container.appendChild(renderer.domElement);
 
-  camera.position.set(0.1, 5.9, 8.6);
-  camera.lookAt(0.18, 0, -0.18);
+  camera.position.set(0.18, 6.05, 9.05);
+  camera.lookAt(0.28, 0, -0.12);
 
   scene.add(new THREE.HemisphereLight(0xffffff, 0xd9e4ec, 2.4));
 
@@ -128,17 +129,17 @@ function setupHeroScene(THREE: ThreeModule, container: HTMLDivElement, onWebGlEr
   rimLight.position.set(4.6, 3.4, -2.2);
   scene.add(rimLight);
 
-  const tableGeometry = new THREE.PlaneGeometry(8.8, 6.2);
+  const tableGeometry = new THREE.PlaneGeometry(12, 8.2);
   const tableMaterial = new THREE.MeshStandardMaterial({
     color: '#eef4f8',
     roughness: 0.82,
     metalness: 0.02,
     transparent: true,
-    opacity: 0.55
+    opacity: 0.34
   });
   const table = new THREE.Mesh(tableGeometry, tableMaterial);
   table.rotation.x = -Math.PI / 2;
-  table.position.y = -0.08;
+  table.position.set(0.62, -0.08, 0);
   boardGroup.add(table);
   geometriesToDispose.add(tableGeometry);
   materialsToDispose.add(tableMaterial);
@@ -150,21 +151,63 @@ function setupHeroScene(THREE: ThreeModule, container: HTMLDivElement, onWebGlEr
   for (const tone of Object.keys(CARD_COLORS) as CardTone[]) {
     const material = new THREE.MeshStandardMaterial({
       color: CARD_COLORS[tone],
-      roughness: 0.58,
+      roughness: tone === 'blank' ? 0.64 : 0.58,
       metalness: 0.02,
-      emissive: tone === 'blank' ? '#ffffff' : CARD_COLORS[tone],
-      emissiveIntensity: tone === 'blank' ? 0.035 : 0.018
+      emissive: tone === 'black' ? '#34394a' : tone === 'blank' ? '#edf4fa' : CARD_COLORS[tone],
+      emissiveIntensity: tone === 'black' ? 0.045 : tone === 'blank' ? 0.025 : 0.018
     });
     cardMaterials.set(tone, material);
     materialsToDispose.add(material);
   }
 
+  const cardShadowMaterial = new THREE.MeshStandardMaterial({
+    color: '#aeb9c8',
+    roughness: 0.9,
+    metalness: 0,
+    transparent: true,
+    opacity: 0.36
+  });
+  materialsToDispose.add(cardShadowMaterial);
+
+  const dangerMarkMaterial = new THREE.MeshStandardMaterial({
+    color: '#f8fbfd',
+    roughness: 0.48,
+    metalness: 0.02,
+    emissive: '#ffffff',
+    emissiveIntensity: 0.08
+  });
+  materialsToDispose.add(dangerMarkMaterial);
+
+  const dangerMarkCutoutMaterial = new THREE.MeshStandardMaterial({
+    color: '#34394a',
+    roughness: 0.62,
+    metalness: 0.02,
+    emissive: '#202432',
+    emissiveIntensity: 0.025
+  });
+  materialsToDispose.add(dangerMarkCutoutMaterial);
+
   CARD_TONES.forEach((tone, index) => {
     const row = Math.floor(index / 5);
     const col = index % 5;
+    const x = (col - 2) * 0.88;
+    const y = 0.02 + (index % 3) * 0.008;
+    const z = (row - 2) * 0.62;
+    const rotationY = ((row + col) % 2 === 0 ? 1 : -1) * 0.018;
+    const cardShadow = new THREE.Mesh(cardGeometry, cardShadowMaterial);
+    cardShadow.position.set(x + 0.035, y - 0.025, z + 0.045);
+    cardShadow.rotation.y = rotationY;
+    cardShadow.scale.set(1.01, 0.72, 1.01);
+    boardGroup.add(cardShadow);
+
     const card = new THREE.Mesh(cardGeometry, cardMaterials.get(tone));
-    card.position.set((col - 2) * 0.88, 0.02 + (index % 3) * 0.008, (row - 2) * 0.62);
-    card.rotation.y = ((row + col) % 2 === 0 ? 1 : -1) * 0.018;
+    card.position.set(x, y, z);
+    card.rotation.y = rotationY;
+
+    if (tone === 'black') {
+      card.add(createDangerMark(THREE, dangerMarkMaterial, dangerMarkCutoutMaterial, geometriesToDispose));
+    }
+
     boardGroup.add(card);
     floatItems.push(card);
     baseYPositions.set(card, card.position.y);
@@ -196,9 +239,9 @@ function setupHeroScene(THREE: ThreeModule, container: HTMLDivElement, onWebGlEr
     materialsToDispose.add(tokenMaterial);
   });
 
-  boardGroup.rotation.set(-0.08, -0.43, 0.04);
-  boardGroup.position.set(0.2, -0.18, 0.02);
-  boardGroup.scale.setScalar(0.92);
+  boardGroup.rotation.set(-0.08, -0.39, 0.035);
+  boardGroup.position.set(0.5, -0.18, 0.02);
+  boardGroup.scale.setScalar(0.84);
   scene.add(boardGroup);
 
   function resize(): void {
@@ -218,8 +261,8 @@ function setupHeroScene(THREE: ThreeModule, container: HTMLDivElement, onWebGlEr
     }
 
     const elapsed = clock.getElapsedTime();
-    boardGroup.rotation.y = -0.45 + Math.sin(elapsed * 0.28) * 0.035;
-    boardGroup.rotation.z = 0.04 + Math.sin(elapsed * 0.22) * 0.012;
+    boardGroup.rotation.y = -0.39 + Math.sin(elapsed * 0.28) * 0.018;
+    boardGroup.rotation.z = 0.035 + Math.sin(elapsed * 0.22) * 0.008;
 
     floatItems.forEach((item, index) => {
       item.position.y = (baseYPositions.get(item) ?? item.position.y) + Math.sin(elapsed * 0.9 + index * 0.7) * 0.018;
@@ -258,6 +301,54 @@ function setupHeroScene(THREE: ThreeModule, container: HTMLDivElement, onWebGlEr
     renderer.dispose();
     renderer.domElement.remove();
   };
+}
+
+function createDangerMark(
+  THREE: ThreeModule,
+  material: ThreeMeshStandardMaterial,
+  cutoutMaterial: ThreeMeshStandardMaterial,
+  geometriesToDispose: Set<import('three').BufferGeometry>
+): import('three').Group {
+  const mark = new THREE.Group();
+  const headGeometry = new THREE.CylinderGeometry(0.108, 0.108, 0.018, 32);
+  const jawGeometry = new THREE.BoxGeometry(0.15, 0.018, 0.08);
+  const eyeGeometry = new THREE.CylinderGeometry(0.025, 0.025, 0.02, 18);
+  const noseGeometry = new THREE.ConeGeometry(0.021, 0.044, 3);
+  const toothGeometry = new THREE.BoxGeometry(0.012, 0.021, 0.05);
+  geometriesToDispose.add(headGeometry);
+  geometriesToDispose.add(jawGeometry);
+  geometriesToDispose.add(eyeGeometry);
+  geometriesToDispose.add(noseGeometry);
+  geometriesToDispose.add(toothGeometry);
+
+  const head = new THREE.Mesh(headGeometry, material);
+  head.position.set(0, 0.058, -0.055);
+  mark.add(head);
+
+  const jaw = new THREE.Mesh(jawGeometry, material);
+  jaw.position.set(0, 0.058, 0.055);
+  mark.add(jaw);
+
+  const leftEye = new THREE.Mesh(eyeGeometry, cutoutMaterial);
+  leftEye.position.set(-0.042, 0.071, -0.065);
+  mark.add(leftEye);
+
+  const rightEye = new THREE.Mesh(eyeGeometry, cutoutMaterial);
+  rightEye.position.set(0.042, 0.071, -0.065);
+  mark.add(rightEye);
+
+  const nose = new THREE.Mesh(noseGeometry, cutoutMaterial);
+  nose.position.set(0, 0.071, -0.01);
+  nose.rotation.y = Math.PI;
+  mark.add(nose);
+
+  [-0.032, 0, 0.032].forEach((x) => {
+    const tooth = new THREE.Mesh(toothGeometry, cutoutMaterial);
+    tooth.position.set(x, 0.072, 0.075);
+    mark.add(tooth);
+  });
+
+  return mark;
 }
 
 function getHeroScenePixelRatio(width: number, height: number): number {

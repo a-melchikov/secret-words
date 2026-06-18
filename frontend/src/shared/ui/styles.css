@@ -147,12 +147,12 @@ a {
 
 .home-hero-scene {
   position: absolute;
-  top: 10%;
-  right: clamp(24px, 6vw, 96px);
+  top: 5%;
+  right: clamp(-72px, -4vw, -24px);
   z-index: 0;
-  width: min(52vw, 820px);
-  min-width: 560px;
-  height: min(70vh, 640px);
+  width: min(70vw, 1120px);
+  min-width: 760px;
+  height: min(78vh, 720px);
   opacity: 0.98;
   pointer-events: none;
 }
@@ -324,6 +324,12 @@ input:focus-visible {
 .icon-svg {
   width: 20px;
   height: 20px;
+  flex: 0 0 auto;
+}
+
+.button-glyph {
+  width: 16px;
+  height: 16px;
   flex: 0 0 auto;
 }
 
@@ -521,19 +527,56 @@ input:focus-visible {
     0 0 0 3px rgba(47, 111, 237, 0.08);
 }
 
-.lobby-connection-dot {
-  width: 14px;
-  height: 14px;
+.room-connection-banner {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+  min-height: 32px;
+  padding: 6px 10px;
+  border: 1px solid rgba(245, 158, 11, 0.28);
+  border-radius: 12px;
+  background: rgba(255, 251, 235, 0.9);
+  color: #92400e;
+  font-size: 13px;
+  font-weight: 950;
+  box-shadow: 0 10px 24px rgba(146, 64, 14, 0.08);
+}
+
+.status-signal-icon {
+  width: 17px;
+  height: 17px;
   flex: 0 0 auto;
+}
+
+.room-connection-banner .status-signal-icon {
+  animation: signal-soft-pulse 1.9s ease-in-out infinite;
+}
+
+.room-connection-connecting,
+.room-connection-reconnecting {
+  border-color: rgba(245, 158, 11, 0.3);
+  background: rgba(255, 251, 235, 0.92);
+  color: #92400e;
+}
+
+.room-connection-disconnected,
+.room-connection-auth-error,
+.room-connection-idle {
+  border-color: rgba(229, 72, 77, 0.28);
+  background: rgba(255, 232, 232, 0.9);
+  color: #b4232a;
+  box-shadow: 0 10px 24px rgba(180, 35, 42, 0.08);
 }
 
 .lobby-control-panel {
   display: grid;
   gap: 10px;
-  padding: 10px;
+  padding: 12px;
   border: 1px solid var(--border);
   border-radius: 18px;
-  background: rgba(255, 255, 255, 0.82);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.94), rgba(248, 251, 253, 0.86));
   box-shadow: var(--shadow-soft);
 }
 
@@ -584,29 +627,35 @@ input:focus-visible {
 }
 
 .ready-button {
-  border-color: rgba(15, 118, 110, 0.24);
-  background: rgba(236, 253, 245, 0.92);
+  gap: 7px;
+  border-color: rgba(15, 118, 110, 0.32);
+  background: rgba(236, 253, 245, 0.88);
   color: var(--primary-strong);
+  box-shadow: 0 8px 18px rgba(15, 118, 110, 0.08);
 }
 
 .ready-button.ready-button-active {
-  border-color: rgba(23, 32, 51, 0.14);
-  background: rgba(248, 251, 253, 0.92);
-  color: var(--muted);
+  border-color: rgba(15, 118, 110, 0.52);
+  background: linear-gradient(180deg, #10a37f, var(--primary));
+  color: #ffffff;
+  box-shadow:
+    0 12px 24px rgba(15, 118, 110, 0.18),
+    0 0 0 3px rgba(15, 118, 110, 0.09);
 }
 
 .start-game-button {
-  border-color: rgba(47, 111, 237, 0.28);
-  background: linear-gradient(180deg, var(--accent), #214a9f);
+  gap: 7px;
+  border-color: rgba(15, 94, 89, 0.28);
+  background: linear-gradient(180deg, #0f766e, #115e59);
   color: #ffffff;
-  box-shadow: 0 12px 26px rgba(47, 111, 237, 0.18);
+  box-shadow: 0 12px 26px rgba(15, 94, 89, 0.18);
 }
 
 .start-game-button:hover:not(:disabled) {
-  border-color: rgba(47, 111, 237, 0.54);
+  border-color: rgba(15, 94, 89, 0.54);
   box-shadow:
-    0 16px 32px rgba(47, 111, 237, 0.22),
-    0 0 0 3px rgba(47, 111, 237, 0.1);
+    0 16px 32px rgba(15, 94, 89, 0.22),
+    0 0 0 3px rgba(15, 118, 110, 0.1);
 }
 
 .socket-banner {
@@ -694,6 +743,12 @@ input:focus-visible {
   gap: 8px;
 }
 
+.team-secondary-action {
+  border-color: rgba(23, 32, 51, 0.12);
+  background: rgba(248, 251, 253, 0.86);
+  color: #475569;
+}
+
 .empty-text {
   color: var(--muted);
   font-size: 15px;
@@ -727,10 +782,34 @@ input:focus-visible {
   display: flex;
   gap: 8px;
   min-height: 34px;
-  padding: 5px 0;
+  padding: 5px 6px;
   border: 0;
-  border-radius: 0;
+  border-radius: 10px;
   background: transparent;
+}
+
+.lobby-player-row-current {
+  background:
+    linear-gradient(90deg, rgba(15, 118, 110, 0.1), rgba(255, 255, 255, 0.16));
+  box-shadow: inset 3px 0 0 var(--primary);
+}
+
+.lobby-player-row .button.compact.player-row-action {
+  min-height: 26px;
+  padding: 0 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 1;
+  box-shadow: none;
+}
+
+.lobby-player-row .button.compact.player-row-action:hover:not(:disabled) {
+  transform: translateY(-1px);
+}
+
+.lobby-player-row .player-row-action-danger {
+  border-color: rgba(229, 72, 77, 0.24);
+  background: rgba(255, 241, 241, 0.72);
 }
 
 .badge {
@@ -974,41 +1053,147 @@ input:focus-visible {
 }
 
 .rules-modal {
-  width: min(520px, 100%);
+  width: min(640px, 100%);
+  max-height: min(82vh, 720px);
+  overflow: hidden;
+}
+
+.rules-scroll {
+  display: grid;
+  gap: 16px;
+  max-height: min(56vh, 540px);
+  margin-right: -6px;
+  padding-right: 8px;
+  overflow-y: auto;
+  scrollbar-color: rgba(100, 116, 139, 0.55) rgba(226, 232, 240, 0.65);
+  scrollbar-width: thin;
+}
+
+.rules-scroll::-webkit-scrollbar {
+  width: 8px;
+}
+
+.rules-scroll::-webkit-scrollbar-track {
+  border-radius: 999px;
+  background: rgba(226, 232, 240, 0.65);
+}
+
+.rules-scroll::-webkit-scrollbar-thumb {
+  border: 2px solid rgba(255, 255, 255, 0.9);
+  border-radius: 999px;
+  background: rgba(100, 116, 139, 0.62);
+}
+
+.rules-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(71, 85, 105, 0.72);
+}
+
+.rules-intro {
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid rgba(15, 118, 110, 0.14);
+  border-radius: 14px;
+  background: rgba(236, 253, 245, 0.72);
+  color: #344054;
+  font-size: 15px;
+  font-weight: 750;
+  line-height: 1.55;
 }
 
 .rules-list {
   display: grid;
-  gap: 10px;
+  gap: 12px;
   margin: 0;
-  padding-left: 20px;
+  padding: 0;
   color: #344054;
   font-size: 15px;
   font-weight: 700;
 }
 
-.copy-toast {
+.rules-section {
+  display: grid;
+  gap: 7px;
+  padding: 12px 0 0;
+  border-top: 1px solid rgba(23, 32, 51, 0.08);
+}
+
+.rules-section:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.rules-section h3 {
+  margin: 0;
+  color: var(--text);
+  font-size: 16px;
+  line-height: 1.25;
+}
+
+.rules-section p {
+  display: grid;
+  grid-template-columns: 38px minmax(0, 1fr);
+  gap: 8px;
+  margin: 0;
+  color: #475569;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.45;
+}
+
+.rules-section span {
+  color: var(--primary-strong);
+  font-weight: 950;
+}
+
+.toast-notification {
   position: fixed;
   right: 18px;
   bottom: 18px;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
   z-index: 1100;
-  max-width: min(360px, calc(100vw - 32px));
-  padding: 12px 14px;
-  border: 1px solid rgba(15, 118, 110, 0.18);
-  border-radius: 14px;
-  background: rgba(236, 253, 245, 0.96);
-  box-shadow: 0 18px 48px rgba(23, 32, 51, 0.18);
+  max-width: min(390px, calc(100vw - 32px));
+  min-height: 50px;
+  padding: 12px 15px 12px 12px;
+  border: 1px solid rgba(15, 118, 110, 0.2);
+  border-radius: 16px;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(236, 253, 245, 0.92));
+  box-shadow:
+    0 20px 58px rgba(23, 32, 51, 0.18),
+    inset 0 1px 0 rgba(255, 255, 255, 0.68);
   color: var(--primary-strong);
   font-size: 14px;
   font-weight: 900;
-  animation: toast-lifecycle 2.05s ease forwards;
+  line-height: 1.25;
+  animation: toast-lifecycle 3s ease forwards;
   backdrop-filter: blur(14px);
 }
 
-.copy-toast-error {
-  border-color: rgba(229, 72, 77, 0.22);
-  background: rgba(255, 241, 241, 0.96);
+.toast-error {
+  border-color: rgba(229, 72, 77, 0.26);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(255, 241, 241, 0.94));
   color: #b42318;
+  box-shadow:
+    0 20px 58px rgba(180, 35, 42, 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 0.68);
+}
+
+.toast-success {
+  border-color: rgba(15, 118, 110, 0.24);
+  color: var(--primary-strong);
+}
+
+.toast-icon {
+  width: 24px;
+  height: 24px;
+  flex: 0 0 auto;
+}
+
+.toast-notification span {
+  min-width: 0;
 }
 
 @keyframes card-open-pop {
@@ -1062,6 +1247,19 @@ input:focus-visible {
 
   78% {
     transform: translateX(-1px);
+  }
+}
+
+@keyframes signal-soft-pulse {
+  0%,
+  100% {
+    opacity: 0.82;
+    transform: translateY(0) scale(1);
+  }
+
+  50% {
+    opacity: 1;
+    transform: translateY(-1px) scale(1.06);
   }
 }
 
@@ -1692,8 +1890,9 @@ input:focus-visible {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 4px;
   min-height: 18px;
-  padding: 0 5px;
+  padding: 0 6px;
   border-radius: 999px;
   background: var(--blue-soft);
   color: #214a9f;
@@ -1702,17 +1901,31 @@ input:focus-visible {
   white-space: nowrap;
 }
 
+.mini-badge .button-glyph {
+  width: 11px;
+  height: 11px;
+}
+
 .mini-badge-host {
   background: #ecfdf5;
   color: var(--primary-strong);
 }
 
+.mini-badge-spymaster {
+  background: #eef2ff;
+  color: #3949ab;
+}
+
 .mini-badge-ready {
-  background: #ecfdf5;
+  background: #dcfce7;
   color: var(--primary-strong);
 }
 
-.mini-badge-waiting,
+.mini-badge-waiting {
+  background: #fef3c7;
+  color: #92400e;
+}
+
 .mini-badge-muted {
   background: #eef2f6;
   color: var(--muted);
@@ -1869,11 +2082,11 @@ input:focus-visible {
 
   .home-hero-scene {
     top: auto;
-    right: 24px;
-    bottom: 42px;
-    width: min(84vw, 720px);
+    right: -5vw;
+    bottom: 36px;
+    width: min(110vw, 920px);
     min-width: 0;
-    height: min(42vh, 380px);
+    height: min(48vh, 460px);
     opacity: 0.72;
   }
 
@@ -1943,11 +2156,11 @@ input:focus-visible {
 
   .home-hero-scene {
     top: auto;
-    right: 0;
+    right: -12vw;
     bottom: 26px;
-    width: 100vw;
+    width: 122vw;
     min-width: 0;
-    height: 285px;
+    height: 320px;
     opacity: 0.62;
   }
 
@@ -2142,7 +2355,7 @@ input:focus-visible {
     grid-template-columns: 1fr;
   }
 
-  .copy-toast {
+  .toast-notification {
     right: 12px;
     bottom: 12px;
     left: 12px;
@@ -2154,9 +2367,10 @@ input:focus-visible {
   .connection-dot,
   .presence-dot,
   .game-card.card-pop,
-  .copy-toast,
+  .toast-notification,
   .player-presence-online,
   .player-presence-offline,
+  .room-connection-banner .status-signal-icon,
   .copy-room-button:hover:not(:disabled) .icon-svg,
   .copy-room-button:focus-visible .icon-svg,
   .danger-icon-button:hover:not(:disabled) .icon-svg,

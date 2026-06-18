@@ -27,10 +27,21 @@ type SocketAck<T = unknown> =
   | { ok: true; data?: T }
   | { ok: false; error: SocketErrorPayload };
 
-interface CopyToast {
+interface ToastNotification {
   id: number;
   message: string;
   variant: 'success' | 'error';
+}
+
+function isSameToast(
+  left: Pick<ToastNotification, 'message' | 'variant'> | null | undefined,
+  right: Pick<ToastNotification, 'message' | 'variant'>
+): boolean {
+  return Boolean(left && left.message === right.message && left.variant === right.variant);
+}
+
+function getToastKey(toast: Pick<ToastNotification, 'message' | 'variant'>): string {
+  return `${toast.variant}:${toast.message}`;
 }
 
 const teamLabels: Record<Team, string> = {
@@ -47,11 +58,22 @@ const socketStatusLabels = {
   'auth-error': 'Ошибка сессии'
 } as const;
 
+const roomConnectionLabels = {
+  idle: 'Нет связи',
+  connecting: 'Подключаемся к комнате...',
+  connected: 'В сети',
+  reconnecting: 'Восстанавливаем соединение...',
+  disconnected: 'Соединение потеряно',
+  'auth-error': 'Ошибка сессии'
+} as const;
+
 export function LobbyPage(): JSX.Element {
   const { roomCode } = useParams();
   const navigate = useNavigate();
   const socketRef = useRef<Socket | null>(null);
-  const copyToastTimeoutRef = useRef<number | null>(null);
+  const toastTimeoutRef = useRef<number | null>(null);
+  const toastIdRef = useRef(0);
+  const toastKeysInFlightRef = useRef(new Set<string>());
   const storedRoomCode = useAppStore((state) => state.roomCode);
   const playerId = useAppStore((state) => state.playerId);
   const sessionToken = useAppStore((state) => state.sessionToken);
@@ -68,7 +90,8 @@ export function LobbyPage(): JSX.Element {
   const [isLoading, setIsLoading] = useState(false);
   const [isLeaving, setIsLeaving] = useState(false);
   const [hostNotice, setHostNotice] = useState<string | null>(null);
-  const [copyToast, setCopyToast] = useState<CopyToast | null>(null);
+  const [toastQueue, setToastQueue] = useState<ToastNotification[]>([]);
+  const [activeToast, setActiveToast] = useState<ToastNotification | null>(null);
   const session = useMemo(() => {
     if (!storedRoomCode || !playerId || !sessionToken) {
       return null;
@@ -84,14 +107,36 @@ export function LobbyPage(): JSX.Element {
   const isOwnSession = Boolean(session && session.roomCode === normalizedRouteRoomCode);
   const displayedRoomCode = roomState?.room.code ?? normalizedRouteRoomCode ?? '------';
 
-  const clearCopyToastTimer = useCallback(() => {
-    if (copyToastTimeoutRef.current === null) {
+  const clearToastTimer = useCallback(() => {
+    if (toastTimeoutRef.current === null) {
       return;
     }
 
-    window.clearTimeout(copyToastTimeoutRef.current);
-    copyToastTimeoutRef.current = null;
+    window.clearTimeout(toastTimeoutRef.current);
+    toastTimeoutRef.current = null;
   }, []);
+
+  const enqueueToast = useCallback(
+    (message: string, variant: ToastNotification['variant']) => {
+      const nextToast = { message, variant };
+      const nextToastKey = getToastKey(nextToast);
+
+      if (toastKeysInFlightRef.current.has(nextToastKey) || isSameToast(activeToast, nextToast)) {
+        return;
+      }
+
+      setToastQueue((currentQueue) => {
+        if (isSameToast(currentQueue.at(-1), nextToast)) {
+          return currentQueue;
+        }
+
+        toastIdRef.current += 1;
+        toastKeysInFlightRef.current.add(nextToastKey);
+        return [...currentQueue, { id: toastIdRef.current, ...nextToast }];
+      });
+    },
+    [activeToast]
+  );
 
   useEffect(() => {
     if (!session || !isOwnSession) {
@@ -106,8 +151,10 @@ export function LobbyPage(): JSX.Element {
     setSocketStatus('connecting');
     setError(null);
     setHostNotice(null);
-    clearCopyToastTimer();
-    setCopyToast(null);
+    clearToastTimer();
+    toastKeysInFlightRef.current.clear();
+    setActiveToast(null);
+    setToastQueue([]);
 
     socket.on('connect', () => {
       setSocketStatus('connected');
@@ -173,10 +220,10 @@ export function LobbyPage(): JSX.Element {
         socketRef.current = null;
       }
 
-      clearCopyToastTimer();
+      clearToastTimer();
     };
   }, [
-    clearCopyToastTimer,
+    clearToastTimer,
     isOwnSession,
     markGameStarted,
     playerId,
@@ -186,6 +233,40 @@ export function LobbyPage(): JSX.Element {
     setRoomState,
     setSocketStatus
   ]);
+
+  useEffect(() => {
+    if (!error) {
+      return;
+    }
+
+    enqueueToast(error, 'error');
+    setError(null);
+  }, [enqueueToast, error, setError]);
+
+  useEffect(() => {
+    if (activeToast || toastQueue.length === 0) {
+      return;
+    }
+
+    const [nextToast, ...remainingQueue] = toastQueue;
+    setActiveToast(nextToast);
+    setToastQueue(remainingQueue);
+  }, [activeToast, toastQueue]);
+
+  useEffect(() => {
+    if (!activeToast) {
+      return;
+    }
+
+    clearToastTimer();
+    toastTimeoutRef.current = window.setTimeout(() => {
+      toastKeysInFlightRef.current.delete(getToastKey(activeToast));
+      setActiveToast(null);
+      toastTimeoutRef.current = null;
+    }, 3000);
+
+    return () => clearToastTimer();
+  }, [activeToast, clearToastTimer]);
 
   useEffect(() => {
     if (roomState?.game && normalizedRouteRoomCode) {
@@ -245,19 +326,10 @@ export function LobbyPage(): JSX.Element {
 
     try {
       await navigator.clipboard.writeText(inviteUrl);
-      showCopyToast('Ссылка скопирована', 'success');
+      enqueueToast('Ссылка скопирована', 'success');
     } catch {
-      showCopyToast('Не удалось скопировать ссылку', 'error');
+      enqueueToast('Не удалось скопировать ссылку', 'error');
     }
-  }
-
-  function showCopyToast(message: string, variant: CopyToast['variant']): void {
-    clearCopyToastTimer();
-    setCopyToast({ id: Date.now(), message, variant });
-    copyToastTimeoutRef.current = window.setTimeout(() => {
-      setCopyToast(null);
-      copyToastTimeoutRef.current = null;
-    }, 2100);
   }
 
   function emitCurrentSocketAction(eventName: string, payload: Record<string, unknown>): void {
@@ -307,15 +379,9 @@ export function LobbyPage(): JSX.Element {
             </button>
           </div>
         </div>
-        <span
-          aria-label={`Статус соединения: ${socketStatusLabels[socketStatus]}`}
-          className={`connection-dot connection-${socketStatus} lobby-connection-dot`}
-          role="status"
-          title={socketStatusLabels[socketStatus]}
-        />
       </div>
+      <RoomConnectionStatus socketStatus={socketStatus} />
       {isLoading && <p>Загружаем состояние комнаты...</p>}
-      {error && <p className="error-text">{error}</p>}
       {hostNotice && <p className="status-message">{hostNotice}</p>}
       {roomState && (
         <>
@@ -324,13 +390,16 @@ export function LobbyPage(): JSX.Element {
               <div className="lobby-primary-actions">
                 <button
                   className={`button ready-button ${roomState.me.isReady ? 'ready-button-active' : ''}`}
+                  title={roomState.me.isReady ? 'Снять готовность' : 'Подтвердить готовность'}
                   type="button"
                   onClick={handleSetReady}
                 >
-                  {roomState.me.isReady ? 'Не готов' : 'Готов'}
+                  {roomState.me.isReady ? <CheckIcon /> : <ReadyIcon />}
+                  {roomState.me.isReady ? 'Готов' : 'Я готов'}
                 </button>
                 {roomState.me.isHost && (
                   <button className="button start-game-button" type="button" onClick={handleStartGame}>
+                    <PlayIcon />
                     Начать игру
                   </button>
                 )}
@@ -347,9 +416,14 @@ export function LobbyPage(): JSX.Element {
               </button>
             </div>
           </div>
-          {copyToast && (
-            <div className={`copy-toast copy-toast-${copyToast.variant}`} key={copyToast.id} role="status">
-              {copyToast.message}
+          {activeToast && (
+            <div
+              className={`toast-notification toast-${activeToast.variant}`}
+              key={activeToast.id}
+              role={activeToast.variant === 'error' ? 'alert' : 'status'}
+            >
+              <ToastIcon variant={activeToast.variant} />
+              <span>{activeToast.message}</span>
             </div>
           )}
 
@@ -385,6 +459,91 @@ export function LobbyPage(): JSX.Element {
         </>
       )}
     </section>
+  );
+}
+
+function RoomConnectionStatus({ socketStatus }: { socketStatus: keyof typeof socketStatusLabels }): JSX.Element | null {
+  if (socketStatus === 'connected') {
+    return null;
+  }
+
+  return (
+    <div
+      aria-label={`Статус соединения комнаты: ${socketStatusLabels[socketStatus]}`}
+      className={`room-connection-banner room-connection-${socketStatus}`}
+      role="status"
+      title={socketStatusLabels[socketStatus]}
+    >
+      <SignalIcon />
+      <span>{roomConnectionLabels[socketStatus]}</span>
+    </div>
+  );
+}
+
+function SignalIcon(): JSX.Element {
+  return (
+    <svg aria-hidden="true" className="status-signal-icon" focusable="false" viewBox="0 0 24 24">
+      <path d="M5 13.5a7 7 0 0 1 14 0" fill="none" stroke="currentColor" strokeLinecap="round" strokeWidth="2" />
+      <path d="M8.5 15.5a3.5 3.5 0 0 1 7 0" fill="none" stroke="currentColor" strokeLinecap="round" strokeWidth="2" />
+      <path d="M12 19h.01" fill="none" stroke="currentColor" strokeLinecap="round" strokeWidth="3" />
+    </svg>
+  );
+}
+
+function ToastIcon({ variant }: { variant: ToastNotification['variant'] }): JSX.Element {
+  if (variant === 'success') {
+    return (
+      <svg aria-hidden="true" className="toast-icon" focusable="false" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" fill="currentColor" opacity="0.16" r="10" />
+        <path
+          d="m7.7 12.2 2.8 2.8 5.8-6.1"
+          fill="none"
+          stroke="currentColor"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          strokeWidth="2.4"
+        />
+      </svg>
+    );
+  }
+
+  return (
+    <svg aria-hidden="true" className="toast-icon" focusable="false" viewBox="0 0 24 24">
+      <path d="M12 4 21 19.5H3L12 4Z" fill="currentColor" opacity="0.16" />
+      <path
+        d="M12 8.8v5.2m0 3h.01M12 4 21 19.5H3L12 4Z"
+        fill="none"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth="2"
+      />
+    </svg>
+  );
+}
+
+function CheckIcon(): JSX.Element {
+  return (
+    <svg aria-hidden="true" className="button-glyph" focusable="false" viewBox="0 0 20 20">
+      <path d="m4.5 10.4 3.2 3.1 7.8-8" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.2" />
+    </svg>
+  );
+}
+
+function ReadyIcon(): JSX.Element {
+  return (
+    <svg aria-hidden="true" className="button-glyph" focusable="false" viewBox="0 0 20 20">
+      <path d="M10 3.3v6.8l4.1 2.4" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" />
+      <circle cx="10" cy="10" fill="none" r="7" stroke="currentColor" strokeWidth="2" />
+    </svg>
+  );
+}
+
+function PlayIcon(): JSX.Element {
+  return (
+    <svg aria-hidden="true" className="button-glyph" focusable="false" viewBox="0 0 20 20">
+      <path d="M7 4.8v10.4l8-5.2z" fill="currentColor" />
+    </svg>
   );
 }
 
@@ -465,7 +624,7 @@ function TeamPanel({
         </button>
       </div>
       <div className="team-panel-actions">
-        <button className="button compact" type="button" onClick={() => onBecomeSpymaster(team)}>
+        <button className="button compact team-secondary-action" type="button" onClick={() => onBecomeSpymaster(team)}>
           Стать капитаном
         </button>
       </div>
@@ -543,7 +702,11 @@ function PlayerRows({
   return (
     <div className="players-list">
       {players.map((player) => (
-        <div className="player-row lobby-player-row" key={player.id}>
+        <div
+          className={`player-row lobby-player-row ${player.id === currentPlayerId ? 'lobby-player-row-current' : ''}`}
+          key={player.id}
+          title={player.id === currentPlayerId ? 'Это вы' : undefined}
+        >
           <span
             aria-label={player.isOnline ? 'В сети' : 'Не в сети'}
             className={`color-swatch color-${player.color} ${
@@ -552,23 +715,29 @@ function PlayerRows({
             role="img"
             title={player.isOnline ? 'В сети' : 'Не в сети'}
           />
-          <span className="player-name">
-            {player.displayName}
-            {player.id === currentPlayerId && <span className="you-marker">вы</span>}
-          </span>
+          <span className="player-name">{player.displayName}</span>
           {player.isHost && <span className="mini-badge mini-badge-host">ведущий</span>}
-          {player.role === 'SPYMASTER' && <span className="mini-badge">капитан</span>}
+          {player.role === 'SPYMASTER' && <span className="mini-badge mini-badge-spymaster">капитан</span>}
           {player.role === 'SPECTATOR' && <span className="mini-badge mini-badge-muted">зритель</span>}
           <span className={`mini-badge ${player.isReady ? 'mini-badge-ready' : 'mini-badge-waiting'}`}>
+            {player.isReady ? <CheckIcon /> : <ReadyIcon />}
             {player.isReady ? 'готов' : 'ждёт'}
           </span>
           {isHost && team && player.role !== 'SPYMASTER' && (
-            <button className="button compact" type="button" onClick={() => onSetSpymaster(player.id, team)}>
+            <button
+              className="button compact team-secondary-action player-row-action"
+              type="button"
+              onClick={() => onSetSpymaster(player.id, team)}
+            >
               Капитан
             </button>
           )}
           {isHost && player.id !== currentPlayerId && (
-            <button className="button compact danger" type="button" onClick={() => onKickPlayer(player.id)}>
+            <button
+              className="button compact danger player-row-action player-row-action-danger"
+              type="button"
+              onClick={() => onKickPlayer(player.id)}
+            >
               Удалить
             </button>
           )}
