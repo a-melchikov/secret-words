@@ -52,6 +52,8 @@ export function GamePage(): JSX.Element {
   const { roomCode } = useParams();
   const socketRef = useRef<Socket | null>(null);
   const revealAnimationTimerRef = useRef<number | null>(null);
+  const copyToastTimerRef = useRef<number | null>(null);
+  const historyLoadedRef = useRef(false);
   const storedRoomCode = useAppStore((state) => state.roomCode);
   const playerId = useAppStore((state) => state.playerId);
   const sessionToken = useAppStore((state) => state.sessionToken);
@@ -65,6 +67,7 @@ export function GamePage(): JSX.Element {
   const [hintWord, setHintWord] = useState('');
   const [hintCount, setHintCount] = useState(1);
   const [pendingReveal, setPendingReveal] = useState<CardState | null>(null);
+  const [pendingSuggestion, setPendingSuggestion] = useState<CardState | null>(null);
   const [actionMessage, setActionMessage] = useState<string | null>(null);
   const [activePanelTab, setActivePanelTab] = useState<GamePanelTab>('TEAMS');
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
@@ -75,6 +78,8 @@ export function GamePage(): JSX.Element {
   const [isHistoryLoading, setIsHistoryLoading] = useState(false);
   const [historyRefreshKey, setHistoryRefreshKey] = useState(0);
   const [hostNotice, setHostNotice] = useState<string | null>(null);
+  const [copyToast, setCopyToast] = useState<string | null>(null);
+  const [copyToastVariant, setCopyToastVariant] = useState<'success' | 'error'>('success');
   const [recentlyRevealedCardId, setRecentlyRevealedCardId] = useState<string | null>(null);
   const session = useMemo(() => {
     if (!storedRoomCode || !playerId || !sessionToken) {
@@ -102,6 +107,10 @@ export function GamePage(): JSX.Element {
       if (revealAnimationTimerRef.current !== null) {
         window.clearTimeout(revealAnimationTimerRef.current);
       }
+
+      if (copyToastTimerRef.current !== null) {
+        window.clearTimeout(copyToastTimerRef.current);
+      }
     },
     []
   );
@@ -121,6 +130,7 @@ export function GamePage(): JSX.Element {
     setChatMessages([]);
     setHistory(null);
     setHistoryError(null);
+    historyLoadedRef.current = false;
 
     socket.on('connect', () => {
       setSocketStatus('connected');
@@ -224,33 +234,55 @@ export function GamePage(): JSX.Element {
     }
 
     let isActive = true;
-    setIsHistoryLoading(true);
-    setHistoryError(null);
+    let intervalId: number | null = null;
 
-    roomsApi
-      .getGameHistory(session, currentGameId)
-      .then((response) => {
-        if (isActive) {
+    const loadHistory = (silent: boolean): void => {
+      if (!silent) {
+        setIsHistoryLoading(true);
+      }
+
+      roomsApi
+        .getGameHistory(session, currentGameId)
+        .then((response) => {
+          if (!isActive) {
+            return;
+          }
+
           setHistory(response);
-        }
-      })
-      .catch((caughtError) => {
-        if (!isActive) {
-          return;
-        }
+          setHistoryError(null);
+          historyLoadedRef.current = true;
+        })
+        .catch((caughtError) => {
+          if (!isActive) {
+            return;
+          }
 
-        setHistoryError(caughtError instanceof RoomsApiError ? caughtError.message : 'Не удалось загрузить историю');
-      })
-      .finally(() => {
-        if (isActive) {
-          setIsHistoryLoading(false);
-        }
-      });
+          setHistoryError(caughtError instanceof RoomsApiError ? caughtError.message : 'Не удалось загрузить историю');
+        })
+        .finally(() => {
+          if (isActive && !silent) {
+            setIsHistoryLoading(false);
+          }
+        });
+    };
+
+    loadHistory(historyLoadedRef.current);
+    intervalId = window.setInterval(() => loadHistory(true), 10_000);
 
     return () => {
       isActive = false;
+
+      if (intervalId !== null) {
+        window.clearInterval(intervalId);
+      }
     };
   }, [activePanelTab, currentGameId, historyRefreshKey, isOwnSession, session]);
+
+  useEffect(() => {
+    historyLoadedRef.current = false;
+    setHistory(null);
+    setHistoryError(null);
+  }, [currentGameId]);
 
   if (!session || !isOwnSession) {
     return (
@@ -287,6 +319,7 @@ export function GamePage(): JSX.Element {
   }
 
   const { game } = roomState;
+  const activeRoomCode = roomState.room.code;
   const myTeam = roomState.me.team;
   const redPlayers = roomState.players.filter((player) => player.team === 'RED');
   const bluePlayers = roomState.players.filter((player) => player.team === 'BLUE');
@@ -302,13 +335,20 @@ export function GamePage(): JSX.Element {
     isCurrentSpymaster &&
     (currentTurn?.phase === 'WAITING_FOR_GUESSER' || (currentTurn?.phase === 'GUESSING' && currentGuesser?.isOnline === false));
   const isSelectedGuesser = currentTurn?.guesserPlayerId === roomState.me.id;
+  const canSuggestCard =
+    game.status === 'IN_PROGRESS' &&
+    currentTurn?.phase === 'GUESSING' &&
+    roomState.me.role === 'PLAYER' &&
+    roomState.me.team === game.currentTeam &&
+    !isSelectedGuesser;
   const needsTeamSelection =
     roomState.room.status === 'IN_PROGRESS' && roomState.me.role === 'PLAYER' && roomState.me.team === null;
   const remainingGuesses =
     currentTurn?.hintCount === null || currentTurn?.hintCount === undefined
       ? null
       : Math.max(0, currentTurn.hintCount + 1 - currentTurn.guessesMade);
-  const toastMessage = storeError ?? actionMessage ?? hostNotice;
+  const toastMessage = storeError ?? copyToast ?? actionMessage ?? hostNotice;
+  const isToastError = Boolean(storeError) || (Boolean(copyToast) && copyToastVariant === 'error');
 
   function emitGameAction<T>(
     eventName: string,
@@ -359,6 +399,10 @@ export function GamePage(): JSX.Element {
     });
   }
 
+  function handleSuggestReveal(card: CardState): void {
+    setPendingSuggestion(card);
+  }
+
   function handleConfirmReveal(): void {
     if (!pendingReveal) {
       return;
@@ -366,6 +410,19 @@ export function GamePage(): JSX.Element {
 
     emitGameAction<RoomStateResponse>('game:confirm-card-reveal', { cardId: pendingReveal.id }, () => {
       setPendingReveal(null);
+    });
+  }
+
+  function handleConfirmSuggestion(): void {
+    if (!pendingSuggestion) {
+      return;
+    }
+
+    const suggestedCard = pendingSuggestion;
+
+    emitGameAction<ChatMessage>('game:suggest-card-reveal', { cardId: suggestedCard.id }, (message) => {
+      setPendingSuggestion(null);
+      setActionMessage(message?.text ?? `Совет отправлен: ${suggestedCard.word}`);
     });
   }
 
@@ -410,21 +467,45 @@ export function GamePage(): JSX.Element {
     );
   }
 
-  function refreshHistory(): void {
-    setHistoryRefreshKey((value) => value + 1);
+  function showCopyToast(message: string, variant: 'success' | 'error'): void {
+    setCopyToast(message);
+    setCopyToastVariant(variant);
+
+    if (copyToastTimerRef.current !== null) {
+      window.clearTimeout(copyToastTimerRef.current);
+    }
+
+    copyToastTimerRef.current = window.setTimeout(() => {
+      setCopyToast(null);
+      copyToastTimerRef.current = null;
+    }, 3_000);
+  }
+
+  function handleCopyInviteLink(): void {
+    const inviteUrl = `${window.location.origin}/rooms/${activeRoomCode}/join`;
+
+    if (!navigator.clipboard) {
+      showCopyToast('Не удалось скопировать ссылку', 'error');
+      return;
+    }
+
+    navigator.clipboard
+      .writeText(inviteUrl)
+      .then(() => showCopyToast('Ссылка скопирована', 'success'))
+      .catch(() => showCopyToast('Не удалось скопировать ссылку', 'error'));
   }
 
   return (
     <section className="game-shell">
       <GameTopBar
         currentTeam={game.currentTeam}
-        me={roomState.me}
-        roomCode={roomState.room.code}
+        onCopyInviteLink={handleCopyInviteLink}
+        roomCode={activeRoomCode}
         score={game.score}
         socketStatus={socketStatus}
       />
       {toastMessage && (
-        <p className={`game-toast ${storeError ? 'game-toast-error' : ''}`} role="status" aria-live="polite">
+        <p className={`game-toast ${isToastError ? 'game-toast-error' : ''}`} role="status" aria-live="polite">
           {toastMessage}
         </p>
       )}
@@ -488,10 +569,12 @@ export function GamePage(): JSX.Element {
                   !card.revealed &&
                   (remainingGuesses ?? 0) > 0
                 }
+                canSuggestReveal={canSuggestCard && !card.revealed}
                 card={card}
                 isRecentlyRevealed={recentlyRevealedCardId === card.id}
                 key={card.id}
                 onRequestReveal={handleRequestReveal}
+                onSuggestReveal={handleSuggestReveal}
               />
             ))}
           </div>
@@ -529,7 +612,6 @@ export function GamePage(): JSX.Element {
             messages={chatMessages}
             me={roomState.me}
             onGlobalTextChange={setGlobalChatText}
-            onRefreshHistory={refreshHistory}
             onSelectGuesser={handleSelectGuesser}
             onSendChat={handleSendChat}
             onSetSpymaster={handleSetSpymaster}
@@ -557,7 +639,6 @@ export function GamePage(): JSX.Element {
         messages={chatMessages}
         me={roomState.me}
         onGlobalTextChange={setGlobalChatText}
-        onRefreshHistory={refreshHistory}
         onSelectGuesser={handleSelectGuesser}
         onSendChat={handleSendChat}
         onSetSpymaster={handleSetSpymaster}
@@ -585,36 +666,79 @@ export function GamePage(): JSX.Element {
           </div>
         </div>
       )}
+
+      {pendingSuggestion && (
+        <div className="modal-backdrop" role="presentation">
+          <div className="modal-panel" role="dialog" aria-modal="true">
+            <h2>Посоветовать открыть слово «{pendingSuggestion.word}»?</h2>
+            <p>Совет увидят игроки вашей команды в командном чате.</p>
+            <div className="actions">
+              <button className="button primary" type="button" onClick={handleConfirmSuggestion}>
+                Посоветовать
+              </button>
+              <button className="button" type="button" onClick={() => setPendingSuggestion(null)}>
+                Отмена
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 }
 
 function GameTopBar({
   currentTeam,
-  me,
+  onCopyInviteLink,
   roomCode,
   score,
   socketStatus
 }: {
   currentTeam: Team;
-  me: PlayerSummary;
+  onCopyInviteLink: () => void;
   roomCode: string;
   score: GameScore;
   socketStatus: SocketStatus;
 }): JSX.Element {
+  const connectionWarning = socketStatus === 'connected' ? null : socketStatusLabels[socketStatus];
+
   return (
     <header className="game-topbar">
       <div className="game-title-row">
-        <strong className="game-brand">Секретные слова</strong>
-        <span className="game-code">{roomCode}</span>
+        <div className="game-room-heading">
+          <span className="game-room-label">Комната</span>
+          <span className="room-code-accent game-room-code">{roomCode}</span>
+          <button
+            aria-label="Скопировать ссылку на комнату"
+            className="button icon-button copy-room-button game-copy-button"
+            title="Скопировать ссылку"
+            type="button"
+            onClick={onCopyInviteLink}
+          >
+            <CopyIcon />
+          </button>
+        </div>
         <span className="game-mobile-turn">{shortTeamLabel(currentTeam)} ходят</span>
       </div>
       <div className="game-meta-row">
         <span className="game-desktop-only">Ход: {teamLabel(currentTeam)}</span>
-        <span>Вы: {shortRoleLabel(me)}</span>
-        <span className="score-pill score-red">К {score.redRevealed}/{score.redTotal}</span>
-        <span className="score-pill score-blue">С {score.blueRevealed}/{score.blueTotal}</span>
-        <span className={`connection-dot connection-${socketStatus}`} title={socketStatusLabels[socketStatus]} />
+        <span className="score-pill score-red" aria-label={`Красные ${score.redRevealed} из ${score.redTotal}`}>
+          <span className="score-dot" aria-hidden="true" />
+          <span className="score-label-full">Красные</span>
+          <span className="score-label-short">Красн.</span>
+          <strong>
+            {score.redRevealed}/{score.redTotal}
+          </strong>
+        </span>
+        <span className="score-pill score-blue" aria-label={`Синие ${score.blueRevealed} из ${score.blueTotal}`}>
+          <span className="score-dot" aria-hidden="true" />
+          <span className="score-label-full">Синие</span>
+          <span className="score-label-short">Син.</span>
+          <strong>
+            {score.blueRevealed}/{score.blueTotal}
+          </strong>
+        </span>
+        {connectionWarning && <span className={`game-connection-warning game-connection-${socketStatus}`}>{connectionWarning}</span>}
       </div>
     </header>
   );
@@ -699,7 +823,6 @@ function GameActivityPanel({
   messages,
   me,
   onGlobalTextChange,
-  onRefreshHistory,
   onSelectGuesser,
   onSendChat,
   onSetSpymaster,
@@ -723,7 +846,6 @@ function GameActivityPanel({
   messages: ChatMessage[];
   me: PlayerSummary;
   onGlobalTextChange: (text: string) => void;
-  onRefreshHistory: () => void;
   onSelectGuesser: (playerId: string) => void;
   onSendChat: (scope: ChatChannel) => void;
   onSetSpymaster: (playerId: string, team: Team) => void;
@@ -820,7 +942,6 @@ function GameActivityPanel({
           history={history}
           isLoading={isHistoryLoading}
           error={historyError}
-          onRefresh={onRefreshHistory}
         />
       )}
     </section>
@@ -888,6 +1009,11 @@ function ChatMessages({ emptyText, messages }: { emptyText: string; messages: Ch
         <article className="chat-message" key={message.id}>
           <header>
             <strong>{message.displayName}</strong>
+            {message.playerTeam && (
+              <span className={`chat-team-chip chat-team-${message.playerTeam.toLowerCase()}`}>
+                {shortTeamLabel(message.playerTeam)}
+              </span>
+            )}
             <time dateTime={message.createdAt}>{formatTime(message.createdAt)}</time>
           </header>
           <p>{message.text}</p>
@@ -934,21 +1060,16 @@ function ChatForm({
 function HistoryPanel({
   error,
   history,
-  isLoading,
-  onRefresh
+  isLoading
 }: {
   error: string | null;
   history: GameHistoryResponse | null;
   isLoading: boolean;
-  onRefresh: () => void;
 }): JSX.Element {
   return (
     <section className="history-panel">
       <div className="history-header">
         <h2>История партии</h2>
-        <button className="button compact" type="button" onClick={onRefresh}>
-          Обновить
-        </button>
       </div>
       {isLoading && <p className="empty-text">Загружаем историю...</p>}
       {error && <p className="error-text">{error}</p>}
@@ -978,28 +1099,73 @@ function HistoryPanel({
 
 function GameCard({
   canRequestReveal,
+  canSuggestReveal,
   card,
   isRecentlyRevealed,
-  onRequestReveal
+  onRequestReveal,
+  onSuggestReveal
 }: {
   canRequestReveal: boolean;
+  canSuggestReveal: boolean;
   card: CardState;
   isRecentlyRevealed: boolean;
   onRequestReveal: (card: CardState) => void;
+  onSuggestReveal: (card: CardState) => void;
 }): JSX.Element {
   const typeClass = card.cardType ? `card-${card.cardType.toLowerCase()}` : 'card-hidden';
   const revealClass = card.revealed ? 'card-revealed' : '';
   const popClass = isRecentlyRevealed ? 'card-pop' : '';
+  const canInteract = canRequestReveal || canSuggestReveal;
+
+  function handleClick(): void {
+    if (canRequestReveal) {
+      onRequestReveal(card);
+      return;
+    }
+
+    if (canSuggestReveal) {
+      onSuggestReveal(card);
+    }
+  }
 
   return (
     <button
       className={`game-card ${typeClass} ${revealClass} ${popClass}`}
-      disabled={!canRequestReveal}
+      disabled={!canInteract}
       type="button"
-      onClick={() => onRequestReveal(card)}
+      onClick={handleClick}
+      title={canSuggestReveal && !canRequestReveal ? 'Посоветовать открыть карточку' : undefined}
     >
       <span>{card.word}</span>
     </button>
+  );
+}
+
+function CopyIcon(): JSX.Element {
+  return (
+    <svg aria-hidden="true" className="icon-svg" focusable="false" viewBox="0 0 24 24">
+      <path
+        d="M8 8.6a3.7 3.7 0 0 1 5.2 0l1.1 1.1"
+        fill="none"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeWidth="2"
+      />
+      <path
+        d="M10.7 14.3a3.7 3.7 0 0 1-5.2 0l-1.1-1.1a3.7 3.7 0 0 1 5.2-5.2l.9.9"
+        fill="none"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeWidth="2"
+      />
+      <path
+        d="M13.3 9.7a3.7 3.7 0 0 1 5.2 0l1.1 1.1a3.7 3.7 0 0 1-5.2 5.2l-.9-.9"
+        fill="none"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeWidth="2"
+      />
+    </svg>
   );
 }
 
@@ -1089,13 +1255,6 @@ function teamLabel(team: Team): string {
 
 function shortTeamLabel(team: Team): string {
   return team === 'RED' ? 'Красные' : 'Синие';
-}
-
-function shortRoleLabel(player: PlayerSummary): string {
-  const role =
-    player.role === 'SPYMASTER' ? 'капитан' : player.role === 'SPECTATOR' ? 'зритель' : player.team ? 'игрок' : 'без команды';
-
-  return player.isHost ? `ведущий · ${role}` : role;
 }
 
 function getTeamChatDisabledReason(player: PlayerSummary, roomStatus: RoomStateResponse['room']['status']): string | null {

@@ -1,6 +1,7 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import {
   CardType,
+  ChatChannel,
   DictionaryDifficulty,
   GameEventType,
   GameResultReason,
@@ -21,6 +22,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { BoardGeneratorService } from './board-generator.service';
 import { GameRulesService } from './game-rules.service';
 import { GameStateService } from './game-state.service';
+import type { ChatMessageResponse } from '../chat/chat.types';
 
 interface StartGameInput {
   dictionaryCodes?: string[];
@@ -48,6 +50,10 @@ export interface GiveHintResult {
 export interface CardRevealRequestResult {
   cardId: string;
   word: string;
+}
+
+export interface CardRevealSuggestionResult {
+  message: ChatMessageResponse;
 }
 
 export interface ConfirmCardRevealResult {
@@ -326,6 +332,78 @@ export class GameService {
     return {
       cardId: card.id,
       word: card.word
+    };
+  }
+
+  async suggestCardReveal(roomCode: string, playerId: string, cardId: string): Promise<CardRevealSuggestionResult> {
+    const context = await this.loadGameContext(roomCode);
+    const player = this.findPlayer(context.players, playerId);
+    const card = this.findCard(context.cards, cardId);
+
+    this.assertGameInProgress(context.game);
+
+    if (context.turn.phase !== TurnPhase.GUESSING || !context.turn.guesserPlayerId) {
+      throw new ApiError(HttpStatus.BAD_REQUEST, 'NOT_YOUR_TURN', 'Сейчас нельзя советовать карточку');
+    }
+
+    if (player.role !== PlayerRole.PLAYER || player.team !== context.game.currentTeam) {
+      throw new ApiError(HttpStatus.FORBIDDEN, 'NOT_YOUR_TURN', 'Советовать может только игрок текущей команды');
+    }
+
+    if (player.id === context.turn.guesserPlayerId) {
+      throw new ApiError(HttpStatus.FORBIDDEN, 'NOT_SELECTED_GUESSER', 'Угадывающий сам выбирает карточку');
+    }
+
+    if (card.revealed) {
+      throw new ApiError(HttpStatus.CONFLICT, 'CARD_ALREADY_REVEALED', 'Карточка уже открыта');
+    }
+
+    const text = `Советует открыть «${card.word}»`;
+    const message = await this.prisma.$transaction(async (tx) => {
+      const createdMessage = await tx.chatMessage.create({
+        data: {
+          roomId: context.room.id,
+          gameId: context.game.id,
+          playerId: player.id,
+          scope: ChatChannel.TEAM,
+          team: context.game.currentTeam,
+          text
+        },
+        include: {
+          player: true
+        }
+      });
+
+      await tx.gameEvent.create({
+        data: {
+          roomId: context.room.id,
+          gameId: context.game.id,
+          playerId: player.id,
+          type: GameEventType.CHAT_MESSAGE_SENT,
+          payload: {
+            scope: ChatChannel.TEAM,
+            team: context.game.currentTeam,
+            text,
+            cardId: card.id,
+            suggestion: true
+          }
+        }
+      });
+
+      return createdMessage;
+    });
+
+    return {
+      message: {
+        id: message.id,
+        scope: message.scope,
+        team: message.team,
+        playerTeam: message.player.team,
+        playerId: message.playerId,
+        displayName: message.player.displayName,
+        text: message.text,
+        createdAt: message.createdAt.toISOString()
+      }
     };
   }
 

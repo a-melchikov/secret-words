@@ -83,6 +83,10 @@ export class GameRulesService {
     if (normalizedBoardWords.has(normalizedHintWord)) {
       throw new ApiError(HttpStatus.BAD_REQUEST, 'INVALID_HINT', 'Подсказка не должна совпадать со словом на поле');
     }
+
+    if (input.boardWords.some((word) => this.areLikelyCognates(input.hintWord, word))) {
+      throw new ApiError(HttpStatus.BAD_REQUEST, 'INVALID_HINT', 'Подсказка не должна быть однокоренной со словом на поле');
+    }
   }
 
   assertCanRevealCard(game: Game, turn: Turn, player: Player, card: Card): void {
@@ -131,6 +135,92 @@ export class GameRulesService {
   }
 
   normalizeWord(word: string): string {
-    return word.trim().toLocaleLowerCase('ru-RU');
+    return word.trim().toLocaleLowerCase('ru-RU').replaceAll('ё', 'е');
+  }
+
+  private areLikelyCognates(firstWord: string, secondWord: string): boolean {
+    const firstStem = this.stemRussianWord(firstWord);
+    const secondStem = this.stemRussianWord(secondWord);
+
+    if (firstStem.length < 3 || secondStem.length < 3) {
+      return false;
+    }
+
+    if (firstStem === secondStem) {
+      return true;
+    }
+
+    const shorterStem = firstStem.length < secondStem.length ? firstStem : secondStem;
+    const longerStem = firstStem.length < secondStem.length ? secondStem : firstStem;
+
+    if (shorterStem.length >= 3 && longerStem.startsWith(shorterStem)) {
+      return true;
+    }
+
+    const firstSkeleton = this.removeRussianVowels(firstStem);
+    const secondSkeleton = this.removeRussianVowels(secondStem);
+
+    return firstSkeleton.length >= 3 && firstSkeleton === secondSkeleton;
+  }
+
+  private stemRussianWord(word: string): string {
+    const normalizedWord = this.normalizeWord(word).replace(/[^а-яa-z0-9]/gi, '');
+    const endings = [
+      'иями',
+      'ями',
+      'ами',
+      'ского',
+      'скому',
+      'скими',
+      'ских',
+      'ская',
+      'ское',
+      'ские',
+      'ский',
+      'ской',
+      'ого',
+      'ему',
+      'ому',
+      'ыми',
+      'ими',
+      'ах',
+      'ях',
+      'ам',
+      'ям',
+      'ом',
+      'ем',
+      'ой',
+      'ей',
+      'ую',
+      'юю',
+      'ая',
+      'яя',
+      'ое',
+      'ее',
+      'ые',
+      'ие',
+      'ый',
+      'ий',
+      'а',
+      'я',
+      'ы',
+      'и',
+      'е',
+      'у',
+      'ю',
+      'о'
+    ];
+
+    for (const ending of endings) {
+      if (normalizedWord.endsWith(ending) && normalizedWord.length - ending.length >= 3) {
+        return normalizedWord.slice(0, -ending.length);
+      }
+    }
+
+    return normalizedWord;
+  }
+
+  private removeRussianVowels(word: string): string {
+    return word.replace(/[аеёиоуыэюя]/g, '');
   }
 }

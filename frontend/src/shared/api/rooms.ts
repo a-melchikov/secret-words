@@ -114,6 +114,7 @@ export interface ChatMessage {
   id: string;
   scope: ChatChannel;
   team: Team | null;
+  playerTeam: Team | null;
   playerId: string;
   displayName: string;
   text: string;

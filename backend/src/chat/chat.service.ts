@@ -75,6 +75,7 @@ export class ChatService {
       id: message.id,
       scope: message.scope,
       team: message.team,
+      playerTeam: message.player.team,
       playerId: message.playerId,
       displayName: message.player.displayName,
       text: message.text,

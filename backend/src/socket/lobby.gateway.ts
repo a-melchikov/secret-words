@@ -291,6 +291,19 @@ export class LobbyGateway implements OnGatewayInit, OnGatewayConnection, OnGatew
     });
   }
 
+  @SubscribeMessage('game:suggest-card-reveal')
+  async suggestCardReveal(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() payload: unknown
+  ): Promise<SocketAck<ChatMessageResponse>> {
+    return this.runAction(client, async (session) => {
+      const cardId = this.readString(payload, 'cardId');
+      const result = await this.gameService.suggestCardReveal(session.roomCode, session.playerId, cardId);
+      await this.broadcastChatMessage(session.roomCode, result.message);
+      return result.message;
+    });
+  }
+
   @SubscribeMessage('game:confirm-card-reveal')
   async confirmCardReveal(@ConnectedSocket() client: Socket, @MessageBody() payload: unknown): Promise<RoomStateAck> {
     return this.runAction(client, async (session) => {

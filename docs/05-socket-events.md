@@ -194,6 +194,7 @@ Rules:
 - word is one word;
 - count >= 1;
 - no exact match with board words.
+- no likely same-root match with board words.
 
 ### game:request-card-reveal
 
@@ -210,6 +211,26 @@ Rules:
 - only selected guesser;
 - current phase `GUESSING`;
 - card not revealed.
+
+### game:suggest-card-reveal
+
+Payload:
+
+```json
+{
+  "cardId": "uuid"
+}
+```
+
+Rules:
+
+- only during `GUESSING`;
+- only ordinary `PLAYER` of the current team;
+- selected guesser cannot suggest to themselves;
+- spymaster and spectators cannot suggest;
+- card must be closed;
+- creates a team chat message with the suggested word;
+- does not reveal `cardType`.
 
 ### game:confirm-card-reveal
 
@@ -266,7 +287,8 @@ Rules:
 
 - captain cannot write to team chat during game;
 - message max length 1000;
-- trim empty messages.
+- trim empty messages;
+- server chat message payload includes `playerTeam` so global chat can show sender team color.
 
 ## Server → Client events
 
@@ -311,6 +333,21 @@ Important:
 {
   "oldHostPlayerId": "uuid",
   "newHostPlayerId": "uuid"
+}
+```
+
+### chat:message
+
+```json
+{
+  "id": "uuid",
+  "scope": "GLOBAL",
+  "team": null,
+  "playerTeam": "RED",
+  "playerId": "uuid",
+  "displayName": "Олег",
+  "text": "Привет",
+  "createdAt": "2026-06-12T12:00:00Z"
 }
 ```
 
