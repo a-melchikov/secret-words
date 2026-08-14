@@ -1,5 +1,7 @@
 import type {
   CardType,
+  DictionaryCategory,
+  DictionaryDifficulty,
   GameResultReason,
   GameStatus,
   PlayerRole,
@@ -12,6 +14,11 @@ export interface RoomSummary {
   id: string;
   code: string;
   status: RoomStatus;
+  isPublic: boolean;
+  requiresPassword: boolean;
+  wordCategory: DictionaryCategory | null;
+  difficulty: DictionaryDifficulty;
+  revealTimeLimitSeconds: number | null;
 }
 
 export interface PlayerSummary {
@@ -34,8 +41,17 @@ export interface RoomSessionResponse {
 export interface PublicRoomResponse {
   code: string;
   status: RoomStatus;
-  requiresPassword: true;
+  isPublic: boolean;
+  requiresPassword: boolean;
+  wordCategory: DictionaryCategory | null;
+  difficulty: DictionaryDifficulty;
+  revealTimeLimitSeconds: number | null;
   playersCount: number;
+}
+
+export interface PublicRoomListItem extends PublicRoomResponse {
+  createdAt: string;
+  lastActivityAt: string;
 }
 
 export interface RoomStateResponse {
@@ -75,6 +91,7 @@ export interface TurnState {
   hintWord: string | null;
   hintCount: number | null;
   guessesMade: number;
+  revealDeadlineAt: string | null;
 }
 
 export interface CardState {
@@ -84,5 +101,7 @@ export interface CardState {
   revealed: boolean;
   revealedByPlayerId: string | null;
   revealedAt: string | null;
+  suggestionCount?: number;
+  suggestedByMe?: boolean;
   cardType?: CardType;
 }

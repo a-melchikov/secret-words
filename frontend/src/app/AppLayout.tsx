@@ -15,6 +15,7 @@ export function AppLayout(): JSX.Element {
           </NavLink>
           <nav className="nav-links" aria-label="Основная навигация">
             <NavLink to="/create">Создать</NavLink>
+            <NavLink to="/rooms">Комнаты</NavLink>
             <NavLink to="/join">Войти</NavLink>
             <RulesButton className="nav-button" />
           </nav>

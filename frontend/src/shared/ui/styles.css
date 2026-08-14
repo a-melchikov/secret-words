@@ -374,7 +374,8 @@ input:focus-visible {
 
 .field input[type="text"],
 .field input[type="password"],
-.field input:not([type]) {
+.field input:not([type]),
+.field select {
   width: 100%;
   min-height: 44px;
   padding: 0 12px;
@@ -384,6 +385,71 @@ input:focus-visible {
   color: var(--text);
   font: inherit;
   font-weight: 500;
+}
+
+.field select {
+  cursor: pointer;
+}
+
+.compact-field {
+  gap: 5px;
+  font-size: 12px;
+}
+
+.compact-field select {
+  min-height: 36px;
+  border-radius: 10px;
+  font-size: 13px;
+}
+
+.settings-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.segmented-control {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.segmented-control label {
+  position: relative;
+  display: grid;
+}
+
+.segmented-control input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.segmented-control span {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 42px;
+  padding: 0 12px;
+  border: 1px solid rgba(23, 32, 51, 0.12);
+  border-radius: 12px;
+  background: #ffffff;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 900;
+  cursor: pointer;
+  transition:
+    border-color 160ms ease,
+    box-shadow 160ms ease,
+    color 160ms ease,
+    background 160ms ease;
+}
+
+.segmented-control input:checked + span {
+  border-color: rgba(15, 118, 110, 0.34);
+  background: rgba(236, 253, 245, 0.92);
+  color: var(--primary-strong);
+  box-shadow: 0 0 0 3px rgba(15, 118, 110, 0.08);
 }
 
 .field legend {
@@ -456,6 +522,81 @@ input:focus-visible {
   min-height: 24px;
   color: var(--muted);
   font-size: 15px;
+}
+
+.page-heading-row {
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.empty-panel {
+  display: grid;
+  gap: 4px;
+  width: min(640px, 100%);
+  padding: 18px;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  background: var(--surface);
+  box-shadow: var(--shadow-soft);
+}
+
+.empty-panel strong {
+  color: var(--text);
+  font-size: 18px;
+}
+
+.empty-panel span {
+  color: var(--muted);
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.public-rooms-list {
+  display: grid;
+  gap: 12px;
+}
+
+.public-room-card {
+  display: grid;
+  grid-template-columns: minmax(150px, 1fr) minmax(0, 1.4fr) auto;
+  align-items: center;
+  gap: 14px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  background: var(--surface);
+  box-shadow: var(--shadow-soft);
+}
+
+.public-room-code {
+  min-height: 28px;
+  font-size: 24px;
+}
+
+.public-room-card p {
+  margin-top: 4px;
+  font-size: 14px;
+  font-weight: 800;
+}
+
+.public-room-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.public-room-meta span {
+  display: inline-flex;
+  align-items: center;
+  min-height: 26px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(248, 251, 253, 0.9);
+  color: #475569;
+  font-size: 12px;
+  font-weight: 900;
 }
 
 .error-text,
@@ -620,6 +761,40 @@ input:focus-visible {
   gap: 12px;
 }
 
+.lobby-settings-panel {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid rgba(23, 32, 51, 0.1);
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.72);
+  box-shadow: 0 8px 22px rgba(15, 23, 42, 0.05);
+}
+
+.lobby-settings-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.lobby-settings-summary span {
+  display: inline-flex;
+  align-items: center;
+  min-height: 26px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(248, 251, 253, 0.88);
+  color: #475569;
+  font-size: 12px;
+  font-weight: 900;
+}
+
+.lobby-settings-controls {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
 .lobby-primary-actions {
   display: flex;
   flex-wrap: wrap;
@@ -741,6 +916,20 @@ input:focus-visible {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+.team-header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.team-collapse-button {
+  border-color: rgba(23, 32, 51, 0.1);
+  background: rgba(248, 251, 253, 0.72);
+  color: var(--muted);
+  box-shadow: none;
 }
 
 .team-secondary-action {
@@ -1228,6 +1417,66 @@ input:focus-visible {
   100% {
     opacity: 0;
     transform: translateY(10px) scale(0.98);
+  }
+}
+
+@keyframes black-card-overlay-lifecycle {
+  0% {
+    opacity: 0;
+  }
+
+  12%,
+  82% {
+    opacity: 1;
+  }
+
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes black-card-panel-pop {
+  0% {
+    filter: saturate(0.8);
+    opacity: 0;
+    transform: translateY(18px) scale(0.78) rotate(-2deg);
+  }
+
+  18% {
+    filter: saturate(1.08);
+    opacity: 1;
+    transform: translateY(0) scale(1.04) rotate(1deg);
+  }
+
+  32%,
+  78% {
+    filter: saturate(1);
+    opacity: 1;
+    transform: translateY(0) scale(1) rotate(0deg);
+  }
+
+  100% {
+    filter: saturate(0.9);
+    opacity: 0;
+    transform: translateY(10px) scale(0.94);
+  }
+}
+
+@keyframes turn-team-overlay-life {
+  0% {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+
+  14%,
+  78% {
+    opacity: 1;
+    transform: scale(1);
+  }
+
+  100% {
+    opacity: 0;
+    transform: scale(1.02);
   }
 }
 
@@ -1748,6 +1997,116 @@ input:focus-visible {
   color: #b42318;
 }
 
+.turn-team-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  pointer-events: none;
+  animation: turn-team-overlay-life 2s ease forwards;
+}
+
+.turn-team-panel {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  width: min(420px, calc(100vw - 48px));
+  padding: clamp(18px, 4vw, 30px);
+  border: 1px solid rgba(255, 255, 255, 0.58);
+  border-radius: 26px;
+  background: rgba(255, 255, 255, 0.78);
+  box-shadow:
+    0 28px 80px rgba(15, 23, 42, 0.18),
+    inset 0 1px 0 rgba(255, 255, 255, 0.72);
+  text-align: center;
+  backdrop-filter: blur(16px);
+}
+
+.turn-team-panel span {
+  color: var(--muted);
+  font-size: clamp(13px, 2vw, 16px);
+  font-weight: 900;
+  text-transform: uppercase;
+}
+
+.turn-team-panel strong {
+  font-size: clamp(28px, 6vw, 52px);
+  font-weight: 950;
+  line-height: 1;
+}
+
+.turn-team-red .turn-team-panel {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.86), rgba(255, 232, 232, 0.82)),
+    #ffffff;
+  color: #9f1d24;
+}
+
+.turn-team-blue .turn-team-panel {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.86), rgba(230, 240, 255, 0.86)),
+    #ffffff;
+  color: #214a9f;
+}
+
+.black-card-reveal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background:
+    radial-gradient(circle at center, rgba(45, 49, 66, 0.34), rgba(23, 32, 51, 0.58)),
+    rgba(23, 32, 51, 0.42);
+  pointer-events: none;
+  animation: black-card-overlay-lifecycle 3s ease forwards;
+  backdrop-filter: blur(4px);
+}
+
+.black-card-reveal-panel {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  width: min(360px, calc(100vw - 48px));
+  padding: clamp(22px, 5vw, 36px);
+  border: 1px solid rgba(248, 251, 253, 0.2);
+  border-radius: 28px;
+  background:
+    linear-gradient(180deg, rgba(77, 85, 105, 0.96), rgba(45, 49, 66, 0.98)),
+    #2d3142;
+  box-shadow:
+    0 34px 90px rgba(8, 13, 26, 0.48),
+    0 0 0 8px rgba(248, 251, 253, 0.06),
+    inset 0 1px 0 rgba(248, 251, 253, 0.18);
+  color: #f8fbfd;
+  text-align: center;
+  animation: black-card-panel-pop 3s cubic-bezier(0.19, 1, 0.22, 1) forwards;
+}
+
+.black-card-skull {
+  width: clamp(86px, 18vw, 132px);
+  height: clamp(86px, 18vw, 132px);
+  color: #dfe7ef;
+  filter:
+    drop-shadow(0 16px 22px rgba(0, 0, 0, 0.34))
+    drop-shadow(0 0 26px rgba(248, 251, 253, 0.22));
+}
+
+.black-card-reveal-panel strong {
+  font-size: clamp(26px, 5vw, 44px);
+  font-weight: 950;
+  line-height: 1;
+}
+
+.black-card-reveal-panel span {
+  color: rgba(248, 251, 253, 0.78);
+  font-size: clamp(14px, 2.4vw, 18px);
+  font-weight: 900;
+}
+
 .turn-strip {
   display: flex;
   align-items: center;
@@ -1782,6 +2141,25 @@ input:focus-visible {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.turn-summary .turn-timer {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 2px 8px;
+  border: 1px solid rgba(15, 118, 110, 0.18);
+  border-radius: 999px;
+  background: rgba(236, 253, 245, 0.82);
+  color: var(--primary-strong);
+  font-size: 12px;
+  font-weight: 950;
+}
+
+.turn-summary .turn-timer-expired {
+  border-color: rgba(229, 72, 77, 0.22);
+  background: rgba(255, 232, 232, 0.88);
+  color: #b42318;
 }
 
 .game-shell .hint-form {
@@ -1877,6 +2255,49 @@ input:focus-visible {
     inset 0 -18px 24px rgba(15, 23, 42, 0.07);
 }
 
+.game-card.card-suggested,
+.game-card.card-suggested-by-me {
+  border-color: rgba(15, 118, 110, 0.46);
+  box-shadow:
+    0 12px 26px rgba(15, 118, 110, 0.13),
+    0 0 0 3px rgba(15, 118, 110, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.64);
+}
+
+.game-card.card-suggested-by-me {
+  border-color: rgba(15, 118, 110, 0.7);
+  box-shadow:
+    0 14px 28px rgba(15, 118, 110, 0.16),
+    0 0 0 4px rgba(15, 118, 110, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.7);
+}
+
+.card-suggestion-badge {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  border: 1px solid rgba(15, 118, 110, 0.22);
+  border-radius: 999px;
+  background: rgba(236, 253, 245, 0.94);
+  box-shadow: 0 8px 18px rgba(15, 118, 110, 0.18);
+  color: var(--primary-strong);
+  font-size: 12px;
+  font-weight: 950;
+  line-height: 1;
+}
+
+.card-suggestion-badge-mine {
+  background: linear-gradient(180deg, #10a37f, var(--primary));
+  color: #ffffff;
+}
+
 .card-hidden {
   border-color: rgba(100, 116, 139, 0.22);
   background: linear-gradient(180deg, #edf3f7 0%, #d6dee7 100%);
@@ -1937,6 +2358,12 @@ input:focus-visible {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+}
+
+.team-panel-title > div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
 }
 
 .team-panel-title h2 {
@@ -2389,6 +2816,17 @@ input:focus-visible {
     min-height: 32px;
   }
 
+  .settings-grid,
+  .lobby-settings-controls,
+  .public-room-card {
+    grid-template-columns: 1fr;
+  }
+
+  .page-heading-row {
+    align-items: start;
+    flex-direction: column;
+  }
+
   .room-meta,
   .score-row,
   .join-team-actions,
@@ -2467,6 +2905,9 @@ input:focus-visible {
 @media (prefers-reduced-motion: reduce) {
   .connection-dot,
   .presence-dot,
+  .black-card-reveal-overlay,
+  .black-card-reveal-panel,
+  .turn-team-overlay,
   .game-card.card-pop,
   .toast-notification,
   .player-presence-online,

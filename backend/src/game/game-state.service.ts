@@ -1,5 +1,17 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
-import { CardType, PlayerRole, type Card, type Game, type Player, type Room, type Turn } from '@prisma/client';
+import {
+  CardType,
+  GameEventType,
+  PlayerRole,
+  Prisma,
+  Team,
+  TurnPhase,
+  type Card,
+  type Game,
+  type Player,
+  type Room,
+  type Turn
+} from '@prisma/client';
 import { ApiError } from '../common/errors/api-error';
 import { PrismaService } from '../prisma/prisma.service';
 import type {
@@ -20,6 +32,11 @@ type RoomWithState = Room & {
         currentTurn: Turn | null;
       })
     | null;
+};
+
+type SuggestionMarker = {
+  playerIds: Set<string>;
+  suggestedByCurrentPlayer: boolean;
 };
 
 @Injectable()
@@ -54,19 +71,29 @@ export class GameStateService {
       throw new ApiError(HttpStatus.NOT_FOUND, 'PLAYER_NOT_FOUND', 'Игрок не найден');
     }
 
-    return this.toRoomState(room, player);
+    const suggestionMarkers = room.currentGame ? await this.loadSuggestionMarkers(room.currentGame, player) : new Map();
+
+    return this.toRoomState(room, player, suggestionMarkers);
   }
 
-  private toRoomState(room: RoomWithState, currentPlayer: Player): RoomStateResponse {
+  private toRoomState(
+    room: RoomWithState,
+    currentPlayer: Player,
+    suggestionMarkers: Map<string, SuggestionMarker>
+  ): RoomStateResponse {
     return {
       room: this.toRoomSummary(room),
       me: this.toPlayerSummary(currentPlayer, room),
       players: room.players.map((player) => this.toPlayerSummary(player, room)),
-      game: room.currentGame ? this.toGameState(room.currentGame, currentPlayer) : null
+      game: room.currentGame ? this.toGameState(room.currentGame, currentPlayer, suggestionMarkers) : null
     };
   }
 
-  private toGameState(game: Game & { cards: Card[]; currentTurn: Turn | null }, currentPlayer: Player): GameState {
+  private toGameState(
+    game: Game & { cards: Card[]; currentTurn: Turn | null },
+    currentPlayer: Player,
+    suggestionMarkers: Map<string, SuggestionMarker>
+  ): GameState {
     const canSeeHiddenTypes = currentPlayer.role === PlayerRole.SPYMASTER;
 
     return {
@@ -80,7 +107,7 @@ export class GameStateService {
       startedAt: game.startedAt.toISOString(),
       score: this.toScore(game.cards),
       currentTurn: game.currentTurn ? this.toTurnState(game.currentTurn) : null,
-      cards: game.cards.map((card) => this.toCardState(card, canSeeHiddenTypes))
+      cards: game.cards.map((card) => this.toCardState(card, canSeeHiddenTypes, suggestionMarkers.get(card.id)))
     };
   }
 
@@ -93,7 +120,7 @@ export class GameStateService {
     };
   }
 
-  private toCardState(card: Card, canSeeHiddenTypes: boolean): CardState {
+  private toCardState(card: Card, canSeeHiddenTypes: boolean, suggestionMarker?: SuggestionMarker): CardState {
     return {
       id: card.id,
       position: card.position,
@@ -101,6 +128,12 @@ export class GameStateService {
       revealed: card.revealed,
       revealedByPlayerId: card.revealedByPlayerId,
       revealedAt: card.revealedAt?.toISOString() ?? null,
+      ...(suggestionMarker && suggestionMarker.playerIds.size > 0 && !card.revealed
+        ? {
+            suggestionCount: suggestionMarker.playerIds.size,
+            suggestedByMe: suggestionMarker.suggestedByCurrentPlayer
+          }
+        : {}),
       ...(card.revealed || canSeeHiddenTypes ? { cardType: card.type } : {})
     };
   }
@@ -114,7 +147,8 @@ export class GameStateService {
       guesserPlayerId: turn.guesserPlayerId,
       hintWord: turn.hintWord,
       hintCount: turn.hintCount,
-      guessesMade: turn.guessesMade
+      guessesMade: turn.guessesMade,
+      revealDeadlineAt: turn.revealDeadlineAt?.toISOString() ?? null
     };
   }
 
@@ -122,7 +156,12 @@ export class GameStateService {
     return {
       id: room.id,
       code: room.code,
-      status: room.status
+      status: room.status,
+      isPublic: room.isPublic,
+      requiresPassword: Boolean(room.passwordHash),
+      wordCategory: room.wordCategory,
+      difficulty: room.difficulty,
+      revealTimeLimitSeconds: room.revealTimeLimitSeconds
     };
   }
 
@@ -137,5 +176,76 @@ export class GameStateService {
       isOnline: player.isOnline,
       isHost: room.hostPlayerId === player.id
     };
+  }
+
+  private async loadSuggestionMarkers(
+    game: Game & { currentTurn: Turn | null },
+    currentPlayer: Player
+  ): Promise<Map<string, SuggestionMarker>> {
+    if (
+      !game.currentTurn ||
+      game.currentTurn.phase !== TurnPhase.GUESSING ||
+      !currentPlayer.team ||
+      currentPlayer.team !== game.currentTeam ||
+      currentPlayer.role === PlayerRole.SPECTATOR
+    ) {
+      return new Map();
+    }
+
+    const suggestionEvents = await this.prisma.gameEvent.findMany({
+      where: {
+        gameId: game.id,
+        type: GameEventType.CARD_REVEAL_SUGGESTED
+      },
+      select: {
+        playerId: true,
+        payload: true
+      }
+    });
+    const markers = new Map<string, SuggestionMarker>();
+
+    for (const event of suggestionEvents) {
+      const payload = this.readSuggestionPayload(event.payload);
+
+      if (!payload || payload.turnId !== game.currentTurn.id || payload.team !== game.currentTeam) {
+        continue;
+      }
+
+      const marker = markers.get(payload.cardId) ?? {
+        playerIds: new Set<string>(),
+        suggestedByCurrentPlayer: false
+      };
+
+      if (event.playerId) {
+        marker.playerIds.add(event.playerId);
+        marker.suggestedByCurrentPlayer ||= event.playerId === currentPlayer.id;
+      }
+
+      markers.set(payload.cardId, marker);
+    }
+
+    return markers;
+  }
+
+  private readSuggestionPayload(payload: Prisma.JsonValue): { turnId: string; cardId: string; team: Team } | null {
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      return null;
+    }
+
+    const record = payload as Record<string, unknown>;
+
+    if (
+      typeof record.turnId === 'string' &&
+      typeof record.cardId === 'string' &&
+      (record.team === Team.RED || record.team === Team.BLUE)
+    ) {
+      return {
+        turnId: record.turnId,
+        cardId: record.cardId,
+        team: record.team
+      };
+    }
+
+    return null;
   }
 }

@@ -70,6 +70,7 @@ enum GameEventType {
   GUESSER_SELECTED
   HINT_GIVEN
   CARD_REVEAL_REQUESTED
+  CARD_REVEAL_SUGGESTED
   CARD_REVEALED
   TURN_ENDED
   CHAT_MESSAGE_SENT
@@ -100,10 +101,14 @@ enum DictionaryDifficulty {
 model Room {
   id             String     @id @default(uuid()) @db.Uuid
   code           String     @unique @db.VarChar(6)
-  passwordHash   String     @db.VarChar(255)
+  passwordHash   String?    @db.VarChar(255)
+  isPublic       Boolean    @default(false)
   status         RoomStatus @default(LOBBY)
   hostPlayerId   String?    @db.Uuid
   currentGameId  String?    @db.Uuid
+  wordCategory   DictionaryCategory?
+  difficulty     DictionaryDifficulty @default(MEDIUM)
+  revealTimeLimitSeconds Int?
   createdAt      DateTime   @default(now())
   updatedAt      DateTime   @updatedAt
   lastActivityAt DateTime   @default(now())
@@ -120,6 +125,9 @@ model Room {
   @@index([hostPlayerId])
   @@index([currentGameId])
   @@index([status])
+  @@index([isPublic, status])
+  @@index([wordCategory])
+  @@index([difficulty])
   @@index([lastActivityAt])
 }
 
@@ -211,6 +219,7 @@ model Turn {
   hintWord          String?   @db.VarChar(64)
   hintCount         Int?
   guessesMade       Int       @default(0)
+  revealDeadlineAt  DateTime?
   startedAt         DateTime  @default(now())
   endedAt           DateTime?
   createdAt         DateTime  @default(now())

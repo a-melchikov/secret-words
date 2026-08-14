@@ -5,9 +5,10 @@ import { PlayersModule } from '../players/players.module';
 import { PresenceModule } from '../presence/presence.module';
 import { RoomsModule } from '../rooms/rooms.module';
 import { LobbyGateway } from './lobby.gateway';
+import { RevealTimerService } from './reveal-timer.service';
 
 @Module({
   imports: [ChatModule, GameModule, PlayersModule, PresenceModule, RoomsModule],
-  providers: [LobbyGateway]
+  providers: [LobbyGateway, RevealTimerService]
 })
 export class SocketModule {}

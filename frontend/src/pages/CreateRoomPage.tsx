@@ -1,7 +1,17 @@
 import { FormEvent, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAppStore } from '../app/store';
-import { PLAYER_COLORS, RoomsApiError, roomsApi, type PlayerColor } from '../shared/api/rooms';
+import {
+  DICTIONARY_CATEGORIES,
+  DICTIONARY_DIFFICULTIES,
+  PLAYER_COLORS,
+  RoomsApiError,
+  roomsApi,
+  type DictionaryCategory,
+  type DictionaryDifficulty,
+  type PlayerColor
+} from '../shared/api/rooms';
+import { dictionaryCategoryLabels, dictionaryDifficultyLabels } from '../shared/lib/room-labels';
 
 const colorLabels: Record<PlayerColor, string> = {
   blue: 'Синий',
@@ -19,7 +29,10 @@ export function CreateRoomPage(): JSX.Element {
   const setSession = useAppStore((state) => state.setSession);
   const [hostName, setHostName] = useState('');
   const [hostColor, setHostColor] = useState<PlayerColor>('blue');
+  const [isPublic, setIsPublic] = useState(false);
   const [password, setPassword] = useState('');
+  const [wordCategory, setWordCategory] = useState<DictionaryCategory | ''>('');
+  const [difficulty, setDifficulty] = useState<DictionaryDifficulty>('MEDIUM');
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
 
@@ -30,9 +43,12 @@ export function CreateRoomPage(): JSX.Element {
 
     try {
       const response = await roomsApi.createRoom({
-        password,
+        isPublic,
+        ...(isPublic ? {} : { password }),
         hostName,
-        hostColor
+        hostColor,
+        wordCategory: wordCategory || null,
+        difficulty
       });
 
       setSession({
@@ -83,18 +99,63 @@ export function CreateRoomPage(): JSX.Element {
           </div>
         </fieldset>
 
-        <label className="field">
-          <span>Пароль комнаты</span>
-          <input
-            autoComplete="new-password"
-            minLength={3}
-            maxLength={64}
-            required
-            type="password"
-            value={password}
-            onChange={(event) => setPassword(event.target.value)}
-          />
-        </label>
+        <fieldset className="field">
+          <legend>Доступ</legend>
+          <div className="segmented-control">
+            <label>
+              <input
+                type="radio"
+                name="roomVisibility"
+                checked={!isPublic}
+                onChange={() => setIsPublic(false)}
+              />
+              <span>Приватная</span>
+            </label>
+            <label>
+              <input type="radio" name="roomVisibility" checked={isPublic} onChange={() => setIsPublic(true)} />
+              <span>Публичная</span>
+            </label>
+          </div>
+        </fieldset>
+
+        {!isPublic && (
+          <label className="field">
+            <span>Пароль комнаты</span>
+            <input
+              autoComplete="new-password"
+              minLength={3}
+              maxLength={64}
+              required
+              type="password"
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+            />
+          </label>
+        )}
+
+        <div className="settings-grid">
+          <label className="field">
+            <span>Тема слов</span>
+            <select value={wordCategory} onChange={(event) => setWordCategory(event.target.value as DictionaryCategory | '')}>
+              <option value="">Все темы</option>
+              {DICTIONARY_CATEGORIES.map((category) => (
+                <option key={category} value={category}>
+                  {dictionaryCategoryLabels[category]}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            <span>Сложность</span>
+            <select value={difficulty} onChange={(event) => setDifficulty(event.target.value as DictionaryDifficulty)}>
+              {DICTIONARY_DIFFICULTIES.map((level) => (
+                <option key={level} value={level}>
+                  {dictionaryDifficultyLabels[level]}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
 
         {error && <p className="error-text">{error}</p>}
 

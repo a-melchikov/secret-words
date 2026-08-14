@@ -66,6 +66,7 @@ enum GameEventType {
   GUESSER_SELECTED
   HINT_GIVEN
   CARD_REVEAL_REQUESTED
+  CARD_REVEAL_SUGGESTED
   CARD_REVEALED
   TURN_ENDED
   CHAT_MESSAGE_SENT
@@ -108,16 +109,20 @@ enum DictionaryDifficulty {
 
 ## Room
 
-Назначение: приватная комната.
+Назначение: комната игры. Может быть приватной с паролем или публичной без пароля.
 
 Поля:
 
 - id
 - code
-- passwordHash
+- passwordHash nullable
+- isPublic
 - status
 - hostPlayerId
 - currentGameId
+- wordCategory nullable
+- difficulty
+- revealTimeLimitSeconds nullable
 - createdAt
 - updatedAt
 - lastActivityAt
@@ -200,6 +205,7 @@ enum DictionaryDifficulty {
 - hintWord
 - hintCount
 - guessesMade
+- revealDeadlineAt nullable
 - startedAt
 - endedAt
 - createdAt

@@ -6,6 +6,7 @@ import { HomePage } from '../pages/HomePage';
 import { JoinRoomPage } from '../pages/JoinRoomPage';
 import { LobbyPage } from '../pages/LobbyPage';
 import { NotFoundPage } from '../pages/NotFoundPage';
+import { PublicRoomsPage } from '../pages/PublicRoomsPage';
 
 export const router = createBrowserRouter([
   {
@@ -15,6 +16,7 @@ export const router = createBrowserRouter([
       { index: true, element: <HomePage /> },
       { path: 'create', element: <CreateRoomPage /> },
       { path: 'join', element: <JoinRoomPage /> },
+      { path: 'rooms', element: <PublicRoomsPage /> },
       { path: 'rooms/:roomCode/join', element: <JoinRoomPage /> },
       { path: 'rooms/:roomCode/lobby', element: <LobbyPage /> },
       { path: 'rooms/:roomCode/game', element: <GamePage /> },

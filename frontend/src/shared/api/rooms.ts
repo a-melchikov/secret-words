@@ -10,7 +10,36 @@ export type Team = 'RED' | 'BLUE';
 export type PlayerRole = 'PLAYER' | 'SPYMASTER' | 'SPECTATOR';
 export type CardType = 'RED' | 'BLUE' | 'NEUTRAL' | 'ASSASSIN';
 export type TurnPhase = 'WAITING_FOR_GUESSER' | 'WAITING_FOR_HINT' | 'GUESSING' | 'ENDED';
+export type DictionaryCategory =
+  | 'GENERAL'
+  | 'ANIMALS'
+  | 'PLACES'
+  | 'FOOD'
+  | 'SPORT'
+  | 'CINEMA'
+  | 'LITERATURE'
+  | 'HISTORY'
+  | 'SCIENCE'
+  | 'IT'
+  | 'MYTHOLOGY'
+  | 'BRANDS';
 export type DictionaryDifficulty = 'EASY' | 'MEDIUM' | 'HARD';
+export const DICTIONARY_CATEGORIES: DictionaryCategory[] = [
+  'GENERAL',
+  'ANIMALS',
+  'PLACES',
+  'FOOD',
+  'SPORT',
+  'CINEMA',
+  'LITERATURE',
+  'HISTORY',
+  'SCIENCE',
+  'IT',
+  'MYTHOLOGY',
+  'BRANDS'
+];
+export const DICTIONARY_DIFFICULTIES: DictionaryDifficulty[] = ['EASY', 'MEDIUM', 'HARD'];
+export const REVEAL_TIME_LIMIT_OPTIONS = [15, 30, 45, 60, 90, 120] as const;
 export type GameResultReason = 'ALL_TEAM_CARDS_REVEALED' | 'ASSASSIN_REVEALED' | 'MANUAL_END' | 'ABANDONED';
 export type ChatChannel = 'GLOBAL' | 'TEAM';
 export type GameEventType =
@@ -26,6 +55,7 @@ export type GameEventType =
   | 'GUESSER_SELECTED'
   | 'HINT_GIVEN'
   | 'CARD_REVEAL_REQUESTED'
+  | 'CARD_REVEAL_SUGGESTED'
   | 'CARD_REVEALED'
   | 'TURN_ENDED'
   | 'CHAT_MESSAGE_SENT'
@@ -35,6 +65,11 @@ export interface RoomSummary {
   id: string;
   code: string;
   status: RoomStatus;
+  isPublic: boolean;
+  requiresPassword: boolean;
+  wordCategory: DictionaryCategory | null;
+  difficulty: DictionaryDifficulty;
+  revealTimeLimitSeconds: number | null;
 }
 
 export interface PlayerSummary {
@@ -57,8 +92,17 @@ export interface RoomSessionResponse {
 export interface PublicRoomResponse {
   code: string;
   status: RoomStatus;
-  requiresPassword: true;
+  isPublic: boolean;
+  requiresPassword: boolean;
+  wordCategory: DictionaryCategory | null;
+  difficulty: DictionaryDifficulty;
+  revealTimeLimitSeconds: number | null;
   playersCount: number;
+}
+
+export interface PublicRoomListItem extends PublicRoomResponse {
+  createdAt: string;
+  lastActivityAt: string;
 }
 
 export interface RoomStateResponse {
@@ -98,6 +142,7 @@ export interface TurnState {
   hintWord: string | null;
   hintCount: number | null;
   guessesMade: number;
+  revealDeadlineAt: string | null;
 }
 
 export interface CardState {
@@ -107,6 +152,8 @@ export interface CardState {
   revealed: boolean;
   revealedByPlayerId: string | null;
   revealedAt: string | null;
+  suggestionCount?: number;
+  suggestedByMe?: boolean;
   cardType?: CardType;
 }
 
@@ -168,6 +215,7 @@ const apiErrorMessages: Record<string, string> = {
   ROOM_NOT_IN_LOBBY: 'Комната уже не в лобби',
   PLAYER_NOT_FOUND: 'Сессия игрока не найдена',
   PLAYER_NAME_TAKEN: 'Это имя уже занято в комнате',
+  TURN_TIME_EXPIRED: 'Время на открытие карточки истекло',
   CHAT_FORBIDDEN: 'В этот чат сейчас писать нельзя',
   RATE_LIMITED: 'Слишком много действий, попробуйте чуть позже',
   VALIDATION_ERROR: 'Проверьте заполненные поля'
@@ -204,18 +252,30 @@ function authHeaders(session: StoredRoomSession): HeadersInit {
 }
 
 export const roomsApi = {
-  createRoom(input: { password: string; hostName: string; hostColor: PlayerColor }) {
+  createRoom(input: {
+    isPublic: boolean;
+    password?: string;
+    hostName: string;
+    hostColor: PlayerColor;
+    wordCategory?: DictionaryCategory | null;
+    difficulty?: DictionaryDifficulty;
+    revealTimeLimitSeconds?: number | null;
+  }) {
     return request<RoomSessionResponse>('/rooms', {
       method: 'POST',
       body: JSON.stringify(input)
     });
   },
 
+  listPublicRooms() {
+    return request<PublicRoomListItem[]>('/rooms');
+  },
+
   getPublicRoom(code: string) {
     return request<PublicRoomResponse>(`/rooms/${code}/public`);
   },
 
-  joinRoom(code: string, input: { password: string; displayName: string; color: PlayerColor }) {
+  joinRoom(code: string, input: { password?: string; displayName: string; color: PlayerColor }) {
     return request<RoomSessionResponse>(`/rooms/${code}/join`, {
       method: 'POST',
       body: JSON.stringify(input)
@@ -240,6 +300,12 @@ export const roomsApi = {
 
   getRoomState(session: StoredRoomSession) {
     return request<RoomStateResponse>(`/rooms/${session.roomCode}/state`, {
+      headers: authHeaders(session)
+    });
+  },
+
+  getRoomChat(session: StoredRoomSession, limit = 100) {
+    return request<ChatMessage[]>(`/rooms/${session.roomCode}/chat?limit=${limit}`, {
       headers: authHeaders(session)
     });
   },

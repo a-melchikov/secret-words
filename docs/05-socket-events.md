@@ -139,15 +139,34 @@ Rules:
 - only host;
 - only in lobby.
 
-### room:start-game
+### room:update-settings
+
+Host меняет настройки комнаты до старта игры.
 
 Payload:
 
 ```json
 {
-  "dictionaryCodes": ["general"],
-  "difficulty": "MEDIUM"
+  "wordCategory": "SPORT",
+  "difficulty": "MEDIUM",
+  "revealTimeLimitSeconds": 30
 }
+```
+
+Rules:
+
+- only host;
+- only in lobby;
+- `wordCategory` can be `null` for all themes;
+- `revealTimeLimitSeconds` can be `null` for unlimited time or one of `15`, `30`, `45`, `60`, `90`, `120`;
+- broadcast fresh `room:state`.
+
+### room:start-game
+
+Payload:
+
+```json
+{}
 ```
 
 Rules:
@@ -157,7 +176,8 @@ Rules:
 - host pressing `room:start-game` counts as host ready;
 - red and blue teams have players;
 - both teams have spymasters;
-- enough words in dictionaries.
+- enough words for saved room theme/difficulty;
+- game uses saved room settings, not client-provided dictionary settings.
 
 ### game:select-guesser
 
@@ -229,7 +249,11 @@ Rules:
 - selected guesser cannot suggest to themselves;
 - spymaster and spectators cannot suggest;
 - card must be closed;
-- creates a team chat message with the suggested word;
+- if room reveal timer is enabled, deadline must not be expired;
+- creates `CARD_REVEAL_SUGGESTED` game event;
+- ack returns fresh `room:state`;
+- state includes team-only card markers `suggestionCount` and `suggestedByMe`;
+- one player counts once per card in the current turn;
 - does not reveal `cardType`.
 
 ### game:confirm-card-reveal
@@ -247,7 +271,10 @@ Rules:
 - only selected guesser;
 - current phase `GUESSING`;
 - card not revealed;
-- guessesMade < hintCount + 1.
+- guessesMade < hintCount + 1;
+- after successful reveal, if guessesMade reaches `hintCount + 1`, backend ends the turn automatically unless the game has finished.
+- if room reveal timer is enabled, deadline must not be expired;
+- after successful reveal, deadline resets for the next card.
 
 ### game:end-turn
 
@@ -261,6 +288,7 @@ Rules:
 
 - selected guesser or current team spymaster can end turn;
 - current phase `GUESSING`.
+- if room reveal timer is enabled and deadline expires, backend can end turn automatically.
 
 ### chat:send
 
@@ -300,6 +328,8 @@ Important:
 
 - обычным игрокам не отправлять закрытые cardType;
 - капитанам отправлять cardType.
+- `room` includes `isPublic`, `requiresPassword`, `wordCategory`, `difficulty`, `revealTimeLimitSeconds`;
+- `currentTurn.revealDeadlineAt` is ISO string when reveal timer is active, otherwise `null`.
 
 ### room:player-joined
 

@@ -52,7 +52,10 @@ export function GamePage(): JSX.Element {
   const { roomCode } = useParams();
   const socketRef = useRef<Socket | null>(null);
   const revealAnimationTimerRef = useRef<number | null>(null);
+  const blackCardOverlayTimerRef = useRef<number | null>(null);
   const copyToastTimerRef = useRef<number | null>(null);
+  const turnOverlayTimerRef = useRef<number | null>(null);
+  const lastAnnouncedTurnIdRef = useRef<string | null>(null);
   const historyLoadedRef = useRef(false);
   const storedRoomCode = useAppStore((state) => state.roomCode);
   const playerId = useAppStore((state) => state.playerId);
@@ -80,7 +83,10 @@ export function GamePage(): JSX.Element {
   const [hostNotice, setHostNotice] = useState<string | null>(null);
   const [copyToast, setCopyToast] = useState<string | null>(null);
   const [copyToastVariant, setCopyToastVariant] = useState<'success' | 'error'>('success');
+  const [blackCardOverlayVisible, setBlackCardOverlayVisible] = useState(false);
+  const [turnOverlayTeam, setTurnOverlayTeam] = useState<Team | null>(null);
   const [recentlyRevealedCardId, setRecentlyRevealedCardId] = useState<string | null>(null);
+  const [countdownNow, setCountdownNow] = useState(() => Date.now());
   const session = useMemo(() => {
     if (!storedRoomCode || !playerId || !sessionToken) {
       return null;
@@ -108,8 +114,16 @@ export function GamePage(): JSX.Element {
         window.clearTimeout(revealAnimationTimerRef.current);
       }
 
+      if (blackCardOverlayTimerRef.current !== null) {
+        window.clearTimeout(blackCardOverlayTimerRef.current);
+      }
+
       if (copyToastTimerRef.current !== null) {
         window.clearTimeout(copyToastTimerRef.current);
+      }
+
+      if (turnOverlayTimerRef.current !== null) {
+        window.clearTimeout(turnOverlayTimerRef.current);
       }
     },
     []
@@ -172,7 +186,6 @@ export function GamePage(): JSX.Element {
     });
     socket.on('game:card-revealed', (payload: { cardId: string; word: string; revealedType: CardType }) => {
       playSoundEffect('card-reveal');
-      setActionMessage(`Открыто: ${payload.word} — ${cardTypeLabel(payload.revealedType)}`);
       setRecentlyRevealedCardId(payload.cardId);
       if (revealAnimationTimerRef.current !== null) {
         window.clearTimeout(revealAnimationTimerRef.current);
@@ -181,6 +194,18 @@ export function GamePage(): JSX.Element {
         setRecentlyRevealedCardId(null);
         revealAnimationTimerRef.current = null;
       }, 650);
+      if (payload.revealedType === 'ASSASSIN') {
+        setBlackCardOverlayVisible(true);
+
+        if (blackCardOverlayTimerRef.current !== null) {
+          window.clearTimeout(blackCardOverlayTimerRef.current);
+        }
+
+        blackCardOverlayTimerRef.current = window.setTimeout(() => {
+          setBlackCardOverlayVisible(false);
+          blackCardOverlayTimerRef.current = null;
+        }, 3_000);
+      }
       setHistoryRefreshKey((value) => value + 1);
     });
     socket.on('game:finished', (payload: { winnerTeam: Team; reason: GameResultReason }) => {
@@ -190,9 +215,7 @@ export function GamePage(): JSX.Element {
     });
     socket.on('chat:message', (message: ChatMessage) => {
       playSoundEffect('chat-message');
-      setChatMessages((messages) =>
-        messages.some((existingMessage) => existingMessage.id === message.id) ? messages : [...messages, message]
-      );
+      setChatMessages((messages) => mergeChatMessages(messages, [message]));
       setHistoryRefreshKey((value) => value + 1);
     });
     socket.on('room:host-changed', (payload: HostChangedPayload) => {
@@ -284,6 +307,80 @@ export function GamePage(): JSX.Element {
     setHistoryError(null);
   }, [currentGameId]);
 
+  useEffect(() => {
+    if (!session || !isOwnSession || !currentGameId) {
+      return;
+    }
+
+    let isActive = true;
+    const currentTeam = roomState?.me.team ?? null;
+
+    roomsApi
+      .getRoomChat(session)
+      .then((messages) => {
+        if (!isActive) {
+          return;
+        }
+
+        setChatMessages((currentMessages) =>
+          mergeChatMessages(
+            messages,
+            currentMessages.filter(
+              (message) => message.scope === 'GLOBAL' || (currentTeam !== null && message.team === currentTeam)
+            )
+          )
+        );
+      })
+      .catch((caughtError) => {
+        setError(caughtError instanceof RoomsApiError ? caughtError.message : 'Не удалось загрузить чат');
+      });
+
+    return () => {
+      isActive = false;
+    };
+  }, [currentGameId, isOwnSession, roomState?.me.team, session, setError]);
+
+  useEffect(() => {
+    const currentTurnId = roomState?.game?.currentTurn?.id ?? null;
+    const currentTeam = roomState?.game?.currentTeam ?? null;
+
+    if (!currentTurnId || !currentTeam || roomState?.game?.status !== 'IN_PROGRESS') {
+      return;
+    }
+
+    if (lastAnnouncedTurnIdRef.current === currentTurnId) {
+      return;
+    }
+
+    lastAnnouncedTurnIdRef.current = currentTurnId;
+    setTurnOverlayTeam(currentTeam);
+
+    if (turnOverlayTimerRef.current !== null) {
+      window.clearTimeout(turnOverlayTimerRef.current);
+    }
+
+    turnOverlayTimerRef.current = window.setTimeout(() => {
+      setTurnOverlayTeam(null);
+      turnOverlayTimerRef.current = null;
+    }, 2_000);
+  }, [roomState?.game?.currentTeam, roomState?.game?.currentTurn?.id, roomState?.game?.status]);
+
+  useEffect(() => {
+    lastAnnouncedTurnIdRef.current = null;
+  }, [currentGameId]);
+
+  useEffect(() => {
+    const deadline = roomState?.game?.currentTurn?.revealDeadlineAt;
+
+    if (!deadline) {
+      return;
+    }
+
+    setCountdownNow(Date.now());
+    const intervalId = window.setInterval(() => setCountdownNow(Date.now()), 500);
+    return () => window.clearInterval(intervalId);
+  }, [roomState?.game?.currentTurn?.revealDeadlineAt]);
+
   if (!session || !isOwnSession) {
     return (
       <section className="page-section">
@@ -347,6 +444,10 @@ export function GamePage(): JSX.Element {
     currentTurn?.hintCount === null || currentTurn?.hintCount === undefined
       ? null
       : Math.max(0, currentTurn.hintCount + 1 - currentTurn.guessesMade);
+  const revealCountdownSeconds = currentTurn?.revealDeadlineAt
+    ? Math.max(0, Math.ceil((new Date(currentTurn.revealDeadlineAt).getTime() - countdownNow) / 1000))
+    : null;
+  const isRevealTimeExpired = currentTurn?.phase === 'GUESSING' && revealCountdownSeconds === 0;
   const toastMessage = storeError ?? copyToast ?? actionMessage ?? hostNotice;
   const isToastError = Boolean(storeError) || (Boolean(copyToast) && copyToastVariant === 'error');
 
@@ -418,11 +519,12 @@ export function GamePage(): JSX.Element {
       return;
     }
 
-    const suggestedCard = pendingSuggestion;
+    emitGameAction<RoomStateResponse>('game:suggest-card-reveal', { cardId: pendingSuggestion.id }, (nextRoomState) => {
+      if (nextRoomState) {
+        setRoomState(nextRoomState);
+      }
 
-    emitGameAction<ChatMessage>('game:suggest-card-reveal', { cardId: suggestedCard.id }, (message) => {
       setPendingSuggestion(null);
-      setActionMessage(message?.text ?? `Совет отправлен: ${suggestedCard.word}`);
     });
   }
 
@@ -555,6 +657,7 @@ export function GamePage(): JSX.Element {
         onHintCountChange={setHintCount}
         onHintWordChange={setHintWord}
         remainingGuesses={remainingGuesses}
+        revealCountdownSeconds={revealCountdownSeconds}
       />
 
       <div className="game-layout">
@@ -567,9 +670,10 @@ export function GamePage(): JSX.Element {
                   isSelectedGuesser &&
                   currentTurn?.phase === 'GUESSING' &&
                   !card.revealed &&
-                  (remainingGuesses ?? 0) > 0
+                  (remainingGuesses ?? 0) > 0 &&
+                  !isRevealTimeExpired
                 }
-                canSuggestReveal={canSuggestCard && !card.revealed}
+                canSuggestReveal={canSuggestCard && !card.revealed && !card.suggestedByMe && !isRevealTimeExpired}
                 card={card}
                 isRecentlyRevealed={recentlyRevealedCardId === card.id}
                 key={card.id}
@@ -582,7 +686,7 @@ export function GamePage(): JSX.Element {
 
         <aside className="game-side-rail">
           <TeamRoster
-            canSelectGuesser={canSelectGuesser}
+            canSelectGuesser={canSelectGuesser && game.currentTeam === 'RED'}
             canSetSpymaster={roomState.me.isHost}
             currentPlayerId={roomState.me.id}
             onSelectGuesser={handleSelectGuesser}
@@ -591,7 +695,7 @@ export function GamePage(): JSX.Element {
             team="RED"
           />
           <TeamRoster
-            canSelectGuesser={canSelectGuesser}
+            canSelectGuesser={canSelectGuesser && game.currentTeam === 'BLUE'}
             canSetSpymaster={roomState.me.isHost}
             currentPlayerId={roomState.me.id}
             onSelectGuesser={handleSelectGuesser}
@@ -604,6 +708,7 @@ export function GamePage(): JSX.Element {
             bluePlayers={bluePlayers}
             canSelectGuesser={canSelectGuesser}
             canSetSpymaster={roomState.me.isHost}
+            currentTeam={game.currentTeam}
             currentPlayerId={roomState.me.id}
             globalText={globalChatText}
             history={history}
@@ -631,6 +736,7 @@ export function GamePage(): JSX.Element {
         bluePlayers={bluePlayers}
         canSelectGuesser={canSelectGuesser}
         canSetSpymaster={roomState.me.isHost}
+        currentTeam={game.currentTeam}
         currentPlayerId={roomState.me.id}
         globalText={globalChatText}
         history={history}
@@ -671,7 +777,7 @@ export function GamePage(): JSX.Element {
         <div className="modal-backdrop" role="presentation">
           <div className="modal-panel" role="dialog" aria-modal="true">
             <h2>Посоветовать открыть слово «{pendingSuggestion.word}»?</h2>
-            <p>Совет увидят игроки вашей команды в командном чате.</p>
+            <p>Совет появится отметкой на карточке для вашей команды.</p>
             <div className="actions">
               <button className="button primary" type="button" onClick={handleConfirmSuggestion}>
                 Посоветовать
@@ -683,7 +789,48 @@ export function GamePage(): JSX.Element {
           </div>
         </div>
       )}
+
+      {turnOverlayTeam && <TurnTeamOverlay team={turnOverlayTeam} />}
+      {blackCardOverlayVisible && <BlackCardRevealOverlay />}
     </section>
+  );
+}
+
+function TurnTeamOverlay({ team }: { team: Team }): JSX.Element {
+  return (
+    <div className={`turn-team-overlay turn-team-${team.toLowerCase()}`} aria-live="polite" role="status">
+      <div className="turn-team-panel">
+        <span>Сейчас ходит</span>
+        <strong>{teamLabel(team)}</strong>
+      </div>
+    </div>
+  );
+}
+
+function BlackCardRevealOverlay(): JSX.Element {
+  return (
+    <div className="black-card-reveal-overlay" aria-live="assertive" role="status">
+      <div className="black-card-reveal-panel">
+        <svg aria-hidden="true" className="black-card-skull" focusable="false" viewBox="0 0 120 120">
+          <path
+            d="M60 10c-28.4 0-48 20.4-48 48 0 17.6 8.8 31.2 22.5 38.8v9.9c0 4.6 3.7 8.3 8.3 8.3h34.4c4.6 0 8.3-3.7 8.3-8.3v-9.9C99.2 89.2 108 75.6 108 58c0-27.6-19.6-48-48-48Z"
+            fill="currentColor"
+          />
+          <circle cx="42" cy="56" fill="#f8fbfd" r="10" />
+          <circle cx="78" cy="56" fill="#f8fbfd" r="10" />
+          <path d="M60 66l-7 14h14z" fill="#f8fbfd" />
+          <path
+            d="M43 91h34M49 91v14M60 91v14M71 91v14"
+            fill="none"
+            stroke="#f8fbfd"
+            strokeLinecap="round"
+            strokeWidth="6"
+          />
+        </svg>
+        <strong>Чёрная карта</strong>
+        <span>Игра завершена</span>
+      </div>
+    </div>
   );
 }
 
@@ -754,7 +901,8 @@ function TurnStatusStrip({
   onGiveHint,
   onHintCountChange,
   onHintWordChange,
-  remainingGuesses
+  remainingGuesses,
+  revealCountdownSeconds
 }: {
   currentTurn: TurnState | null;
   hintCount: number;
@@ -766,6 +914,7 @@ function TurnStatusStrip({
   onHintCountChange: (count: number) => void;
   onHintWordChange: (word: string) => void;
   remainingGuesses: number | null;
+  revealCountdownSeconds: number | null;
 }): JSX.Element {
   return (
     <section className="turn-strip">
@@ -774,6 +923,11 @@ function TurnStatusStrip({
         {currentTurn?.hintWord && currentTurn.hintCount !== null && (
           <span>
             {currentTurn.hintWord} {currentTurn.hintCount} · осталось {remainingGuesses ?? 0}
+          </span>
+        )}
+        {currentTurn?.phase === 'GUESSING' && (
+          <span className={`turn-timer ${revealCountdownSeconds === 0 ? 'turn-timer-expired' : ''}`}>
+            {revealCountdownSeconds === null ? 'Без таймера' : `${revealCountdownSeconds} сек.`}
           </span>
         )}
       </div>
@@ -815,6 +969,7 @@ function GameActivityPanel({
   bluePlayers,
   canSelectGuesser,
   canSetSpymaster,
+  currentTeam,
   currentPlayerId,
   globalText,
   history,
@@ -838,6 +993,7 @@ function GameActivityPanel({
   bluePlayers: PlayerSummary[];
   canSelectGuesser: boolean;
   canSetSpymaster: boolean;
+  currentTeam: Team;
   currentPlayerId: string;
   globalText: string;
   history: GameHistoryResponse | null;
@@ -900,7 +1056,7 @@ function GameActivityPanel({
       {resolvedActiveTab === 'TEAMS' && (
         <div className="mobile-teams-panel">
           <TeamRoster
-            canSelectGuesser={canSelectGuesser}
+            canSelectGuesser={canSelectGuesser && currentTeam === 'RED'}
             canSetSpymaster={canSetSpymaster}
             currentPlayerId={currentPlayerId}
             onSelectGuesser={onSelectGuesser}
@@ -909,7 +1065,7 @@ function GameActivityPanel({
             team="RED"
           />
           <TeamRoster
-            canSelectGuesser={canSelectGuesser}
+            canSelectGuesser={canSelectGuesser && currentTeam === 'BLUE'}
             canSetSpymaster={canSetSpymaster}
             currentPlayerId={currentPlayerId}
             onSelectGuesser={onSelectGuesser}
@@ -1115,6 +1271,7 @@ function GameCard({
   const typeClass = card.cardType ? `card-${card.cardType.toLowerCase()}` : 'card-hidden';
   const revealClass = card.revealed ? 'card-revealed' : '';
   const popClass = isRecentlyRevealed ? 'card-pop' : '';
+  const suggestionClass = card.suggestedByMe ? 'card-suggested-by-me' : card.suggestionCount ? 'card-suggested' : '';
   const canInteract = canRequestReveal || canSuggestReveal;
 
   function handleClick(): void {
@@ -1130,13 +1287,22 @@ function GameCard({
 
   return (
     <button
-      className={`game-card ${typeClass} ${revealClass} ${popClass}`}
+      className={`game-card ${typeClass} ${revealClass} ${popClass} ${suggestionClass}`}
       disabled={!canInteract}
       type="button"
       onClick={handleClick}
       title={canSuggestReveal && !canRequestReveal ? 'Посоветовать открыть карточку' : undefined}
     >
-      <span>{card.word}</span>
+      <span className="game-card-word">{card.word}</span>
+      {card.suggestionCount && card.suggestionCount > 0 && (
+        <span
+          className={`card-suggestion-badge ${card.suggestedByMe ? 'card-suggestion-badge-mine' : ''}`}
+          aria-label={`Советов команды: ${card.suggestionCount}`}
+          title={`Советов команды: ${card.suggestionCount}`}
+        >
+          {card.suggestionCount}
+        </span>
+      )}
     </button>
   );
 }
@@ -1186,54 +1352,68 @@ function TeamRoster({
   players: PlayerSummary[];
   team: Team;
 }): JSX.Element {
+  const [isCollapsed, setIsCollapsed] = useState(false);
+
   return (
     <section className={`team-panel team-${team.toLowerCase()}`}>
       <div className="team-panel-title">
-        <h2>{shortTeamLabel(team)}</h2>
-        <span>{players.length}</span>
+        <div>
+          <h2>{shortTeamLabel(team)}</h2>
+          <span>{players.length} игроков</span>
+        </div>
+        <button
+          aria-expanded={!isCollapsed}
+          className="button compact team-collapse-button"
+          type="button"
+          onClick={() => setIsCollapsed((value) => !value)}
+        >
+          {isCollapsed ? 'Показать' : 'Скрыть'}
+        </button>
       </div>
-      <div className="players-list">
-        {players.map((player) => (
-          <div className="player-row" key={player.id}>
-            <span
-              aria-label={player.isOnline ? 'В сети' : 'Не в сети'}
-              className={`color-swatch color-${player.color} ${
-                player.isOnline ? 'player-presence-online' : 'player-presence-offline'
-              }`}
-              role="img"
-              title={player.isOnline ? `В сети, цвет игрока: ${player.color}` : 'Не в сети'}
-            />
-            <span className="player-name" title={player.displayName}>
-              {player.displayName}
-            </span>
-            {player.isHost && (
-              <span className="mini-badge mini-badge-host" title="Ведущий">
-                ведущий
+      {!isCollapsed && (
+        <div className="players-list">
+          {players.map((player) => (
+            <div className="player-row" key={player.id}>
+              <span
+                aria-label={player.isOnline ? 'В сети' : 'Не в сети'}
+                className={`color-swatch color-${player.color} ${
+                  player.isOnline ? 'player-presence-online' : 'player-presence-offline'
+                }`}
+                role="img"
+                title={player.isOnline ? `В сети, цвет игрока: ${player.color}` : 'Не в сети'}
+              />
+              <span className="player-name" title={player.displayName}>
+                {player.displayName}
               </span>
-            )}
-            {player.role === 'SPYMASTER' && (
-              <span className="mini-badge" title="Капитан">
-                капитан
-              </span>
-            )}
-            {player.id === currentPlayerId && (
-              <span className="mini-badge" title="Это вы">
-                вы
-              </span>
-            )}
-            {canSelectGuesser && player.role === 'PLAYER' && player.id !== currentPlayerId && player.isOnline && (
-              <button className="button compact action-chip" type="button" onClick={() => onSelectGuesser(player.id)}>
-                Угадывает
-              </button>
-            )}
-            {canSetSpymaster && player.role !== 'SPYMASTER' && player.isOnline && (
-              <button className="button compact action-chip" type="button" onClick={() => onSetSpymaster(player.id, team)}>
-                Капитан
-              </button>
-            )}
-          </div>
-        ))}
-      </div>
+              {player.isHost && (
+                <span className="mini-badge mini-badge-host" title="Ведущий">
+                  ведущий
+                </span>
+              )}
+              {player.role === 'SPYMASTER' && (
+                <span className="mini-badge" title="Капитан">
+                  капитан
+                </span>
+              )}
+              {player.id === currentPlayerId && (
+                <span className="mini-badge" title="Это вы">
+                  вы
+                </span>
+              )}
+              {canSelectGuesser && player.role === 'PLAYER' && player.id !== currentPlayerId && player.isOnline && (
+                <button className="button compact action-chip" type="button" onClick={() => onSelectGuesser(player.id)}>
+                  Угадывает
+                </button>
+              )}
+              {canSetSpymaster && player.role !== 'SPYMASTER' && player.isOnline && (
+                <button className="button compact action-chip" type="button" onClick={() => onSetSpymaster(player.id, team)}>
+                  Капитан
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
     </section>
   );
 }
@@ -1269,15 +1449,20 @@ function getTeamChatDisabledReason(player: PlayerSummary, roomStatus: RoomStateR
   return null;
 }
 
-function cardTypeLabel(cardType: CardType): string {
-  const labels: Record<CardType, string> = {
-    RED: 'красная',
-    BLUE: 'синяя',
-    NEUTRAL: 'нейтральная',
-    ASSASSIN: 'чёрная'
-  };
+function mergeChatMessages(...messageGroups: ChatMessage[][]): ChatMessage[] {
+  const messagesById = new Map<string, ChatMessage>();
 
-  return labels[cardType];
+  for (const messages of messageGroups) {
+    for (const message of messages) {
+      messagesById.set(message.id, message);
+    }
+  }
+
+  return [...messagesById.values()].sort((left, right) => {
+    const leftTime = new Date(left.createdAt).getTime();
+    const rightTime = new Date(right.createdAt).getTime();
+    return leftTime - rightTime;
+  });
 }
 
 function finishReasonLabel(reason: GameResultReason): string {

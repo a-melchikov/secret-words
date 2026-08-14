@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useMemo, useState } from 'react';
+import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useAppStore } from '../app/store';
 import {
@@ -8,6 +8,7 @@ import {
   type PlayerColor,
   type PublicRoomResponse
 } from '../shared/api/rooms';
+import { dictionaryCategoryLabels, dictionaryDifficultyLabels, revealLimitLabel, roomStatusLabel } from '../shared/lib/room-labels';
 
 const colorLabels: Record<PlayerColor, string> = {
   blue: 'Синий',
@@ -31,9 +32,34 @@ export function JoinRoomPage(): JSX.Element {
   const [publicRoom, setPublicRoom] = useState<PublicRoomResponse | null>(null);
   const [lookupError, setLookupError] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [toastError, setToastError] = useState<string | null>(null);
   const [isLookupLoading, setIsLookupLoading] = useState(false);
   const [isSubmitLoading, setIsSubmitLoading] = useState(false);
+  const toastTimerRef = useRef<number | null>(null);
   const normalizedCode = useMemo(() => code.trim().toUpperCase(), [code]);
+  const requiresPassword = publicRoom?.requiresPassword ?? true;
+
+  useEffect(
+    () => () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    },
+    []
+  );
+
+  function showErrorToast(message: string): void {
+    setToastError(message);
+
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+
+    toastTimerRef.current = window.setTimeout(() => {
+      setToastError(null);
+      toastTimerRef.current = null;
+    }, 3_000);
+  }
 
   useEffect(() => {
     if (normalizedCode.length !== 6) {
@@ -78,7 +104,7 @@ export function JoinRoomPage(): JSX.Element {
 
     try {
       const response = await roomsApi.joinRoom(normalizedCode, {
-        password,
+        ...(requiresPassword ? { password } : {}),
         displayName,
         color
       });
@@ -90,7 +116,9 @@ export function JoinRoomPage(): JSX.Element {
       });
       navigate(`/rooms/${response.room.code}/${response.room.status === 'IN_PROGRESS' ? 'game' : 'lobby'}`);
     } catch (caughtError) {
-      setSubmitError(caughtError instanceof RoomsApiError ? caughtError.message : 'Не удалось войти в комнату');
+      const message = caughtError instanceof RoomsApiError ? caughtError.message : 'Не удалось войти в комнату';
+      setSubmitError(message);
+      showErrorToast(message);
     } finally {
       setIsSubmitLoading(false);
     }
@@ -116,7 +144,13 @@ export function JoinRoomPage(): JSX.Element {
           {normalizedCode.length < 6 && 'Введите код из 6 символов'}
           {isLookupLoading && 'Проверяем комнату...'}
           {lookupError && <span className="error-inline">{lookupError}</span>}
-          {publicRoom && `Комната ${publicRoom.code}: игроков ${publicRoom.playersCount}`}
+          {publicRoom && (
+            <span>
+              Комната {publicRoom.code}: {roomStatusLabel(publicRoom.status)}, игроков {publicRoom.playersCount},&nbsp;
+              {publicRoom.wordCategory ? dictionaryCategoryLabels[publicRoom.wordCategory] : 'все темы'},&nbsp;
+              {dictionaryDifficultyLabels[publicRoom.difficulty]}, {revealLimitLabel(publicRoom.revealTimeLimitSeconds)}
+            </span>
+          )}
         </div>
 
         <label className="field">
@@ -150,18 +184,20 @@ export function JoinRoomPage(): JSX.Element {
           </div>
         </fieldset>
 
-        <label className="field">
-          <span>Пароль комнаты</span>
-          <input
-            autoComplete="current-password"
-            minLength={3}
-            maxLength={64}
-            required
-            type="password"
-            value={password}
-            onChange={(event) => setPassword(event.target.value)}
-          />
-        </label>
+        {requiresPassword && (
+          <label className="field">
+            <span>Пароль комнаты</span>
+            <input
+              autoComplete="current-password"
+              minLength={3}
+              maxLength={64}
+              required
+              type="password"
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+            />
+          </label>
+        )}
 
         {submitError && <p className="error-text">{submitError}</p>}
 
@@ -169,6 +205,22 @@ export function JoinRoomPage(): JSX.Element {
           {isSubmitLoading ? 'Входим...' : 'Войти в комнату'}
         </button>
       </form>
+      {toastError && (
+        <div className="toast-notification toast-error" role="alert">
+          <svg aria-hidden="true" className="toast-icon" focusable="false" viewBox="0 0 24 24">
+            <path d="M12 4 21 19.5H3L12 4Z" fill="currentColor" opacity="0.16" />
+            <path
+              d="M12 8.8v5.2m0 3h.01M12 4 21 19.5H3L12 4Z"
+              fill="none"
+              stroke="currentColor"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeWidth="2"
+            />
+          </svg>
+          <span>{toastError}</span>
+        </div>
+      )}
     </section>
   );
 }

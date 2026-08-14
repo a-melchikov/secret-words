@@ -1,7 +1,7 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import {
   CardType,
-  ChatChannel,
+  DictionaryCategory,
   DictionaryDifficulty,
   GameEventType,
   GameResultReason,
@@ -14,7 +14,8 @@ import {
   type Card,
   type DictionaryWord,
   type Game,
-  type Player
+  type Player,
+  type Turn
 } from '@prisma/client';
 import { randomInt } from 'node:crypto';
 import { ApiError } from '../common/errors/api-error';
@@ -22,12 +23,6 @@ import { PrismaService } from '../prisma/prisma.service';
 import { BoardGeneratorService } from './board-generator.service';
 import { GameRulesService } from './game-rules.service';
 import { GameStateService } from './game-state.service';
-import type { ChatMessageResponse } from '../chat/chat.types';
-
-interface StartGameInput {
-  dictionaryCodes?: string[];
-  difficulty?: DictionaryDifficulty;
-}
 
 export interface SelectGuesserResult {
   state: Awaited<ReturnType<GameStateService['buildRoomStateForPlayer']>>;
@@ -53,7 +48,7 @@ export interface CardRevealRequestResult {
 }
 
 export interface CardRevealSuggestionResult {
-  message: ChatMessageResponse;
+  state: Awaited<ReturnType<GameStateService['buildRoomStateForPlayer']>>;
 }
 
 export interface ConfirmCardRevealResult {
@@ -83,6 +78,14 @@ export interface EndTurnResult {
   };
 }
 
+export interface TimedTurnEndResult {
+  roomCode: string;
+  event: {
+    previousTeam: Team;
+    nextTeam: Team;
+  };
+}
+
 const BOARD_SIZE = 5;
 const CARDS_COUNT = BOARD_SIZE * BOARD_SIZE;
 const DEFAULT_DICTIONARY_CODES = ['general'];
@@ -96,8 +99,8 @@ export class GameService {
     private readonly gameStateService: GameStateService
   ) {}
 
-  async startGame(roomCode: string, hostPlayerId: string, input: StartGameInput) {
-    const dictionaryCodes = input.dictionaryCodes?.length ? input.dictionaryCodes : DEFAULT_DICTIONARY_CODES;
+  async startGame(roomCode: string, hostPlayerId: string) {
+    const dictionaryCodes = DEFAULT_DICTIONARY_CODES;
     const room = await this.prisma.room.findUnique({
       where: { code: roomCode.trim().toUpperCase() },
       include: {
@@ -135,7 +138,7 @@ export class GameService {
 
     this.assertCanStart(redPlayers, bluePlayers, redSpymaster, blueSpymaster, activePlayers, hostPlayerId);
 
-    const words = await this.loadWords(dictionaryCodes, input.difficulty);
+    const words = await this.loadWords(dictionaryCodes, room.difficulty, room.wordCategory);
     const firstTeam = randomInt(0, 2) === 0 ? Team.RED : Team.BLUE;
     const firstSpymaster = firstTeam === Team.RED ? redSpymaster : blueSpymaster;
 
@@ -205,7 +208,9 @@ export class GameService {
             boardSize: BOARD_SIZE,
             currentTeam: firstTeam,
             dictionaryCodes,
-            difficulty: input.difficulty ?? null
+            wordCategory: room.wordCategory,
+            difficulty: room.difficulty,
+            revealTimeLimitSeconds: room.revealTimeLimitSeconds
           }
         }
       });
@@ -278,7 +283,8 @@ export class GameService {
           hintWord,
           hintCount: count,
           guessesMade: 0,
-          phase: TurnPhase.GUESSING
+          phase: TurnPhase.GUESSING,
+          revealDeadlineAt: this.nextRevealDeadline(context.room.revealTimeLimitSeconds)
         }
       }),
       this.prisma.gameEvent.create({
@@ -313,6 +319,7 @@ export class GameService {
     const card = this.findCard(context.cards, cardId);
 
     this.assertGameInProgress(context.game);
+    this.assertRevealDeadlineActive(context.turn);
     this.gameRulesService.assertCanRevealCard(context.game, context.turn, player, card);
 
     await this.prisma.gameEvent.create({
@@ -341,6 +348,7 @@ export class GameService {
     const card = this.findCard(context.cards, cardId);
 
     this.assertGameInProgress(context.game);
+    this.assertRevealDeadlineActive(context.turn);
 
     if (context.turn.phase !== TurnPhase.GUESSING || !context.turn.guesserPlayerId) {
       throw new ApiError(HttpStatus.BAD_REQUEST, 'NOT_YOUR_TURN', 'Сейчас нельзя советовать карточку');
@@ -358,52 +366,43 @@ export class GameService {
       throw new ApiError(HttpStatus.CONFLICT, 'CARD_ALREADY_REVEALED', 'Карточка уже открыта');
     }
 
-    const text = `Советует открыть «${card.word}»`;
-    const message = await this.prisma.$transaction(async (tx) => {
-      const createdMessage = await tx.chatMessage.create({
-        data: {
-          roomId: context.room.id,
+    await this.prisma.$transaction(async (tx) => {
+      const existingSuggestions = await tx.gameEvent.findMany({
+        where: {
           gameId: context.game.id,
           playerId: player.id,
-          scope: ChatChannel.TEAM,
-          team: context.game.currentTeam,
-          text
+          type: GameEventType.CARD_REVEAL_SUGGESTED
         },
-        include: {
-          player: true
+        select: {
+          payload: true
         }
       });
+      const alreadySuggested = existingSuggestions.some((event) =>
+        this.isSuggestionPayloadForCard(event.payload, context.turn.id, card.id)
+      );
+
+      if (alreadySuggested) {
+        return;
+      }
 
       await tx.gameEvent.create({
         data: {
           roomId: context.room.id,
           gameId: context.game.id,
           playerId: player.id,
-          type: GameEventType.CHAT_MESSAGE_SENT,
+          type: GameEventType.CARD_REVEAL_SUGGESTED,
           payload: {
-            scope: ChatChannel.TEAM,
-            team: context.game.currentTeam,
-            text,
+            turnId: context.turn.id,
             cardId: card.id,
-            suggestion: true
+            team: context.game.currentTeam,
+            word: card.word
           }
         }
       });
-
-      return createdMessage;
     });
 
     return {
-      message: {
-        id: message.id,
-        scope: message.scope,
-        team: message.team,
-        playerTeam: message.player.team,
-        playerId: message.playerId,
-        displayName: message.player.displayName,
-        text: message.text,
-        createdAt: message.createdAt.toISOString()
-      }
+      state: await this.gameStateService.buildRoomStateForPlayer(context.room.code, player.id)
     };
   }
 
@@ -414,6 +413,7 @@ export class GameService {
       const card = this.findCard(context.cards, cardId);
 
       this.assertGameInProgress(context.game);
+      this.assertRevealDeadlineActive(context.turn);
       this.gameRulesService.assertCanRevealCard(context.game, context.turn, player, card);
 
       const revealResult = await tx.card.updateMany({
@@ -468,6 +468,12 @@ export class GameService {
       });
 
       if (finishResult) {
+        await tx.turn.update({
+          where: { id: context.turn.id },
+          data: {
+            revealDeadlineAt: null
+          }
+        });
         await tx.game.update({
           where: { id: context.game.id },
           data: {
@@ -493,8 +499,18 @@ export class GameService {
             payload: finishResult
           }
         });
-      } else if (this.gameRulesService.shouldEndTurnAfterReveal(card.type, context.game.currentTeam)) {
+      } else if (
+        this.gameRulesService.shouldEndTurnAfterReveal(card.type, context.game.currentTeam) ||
+        this.isMaxGuessesReached(updatedTurn)
+      ) {
         turnEnded = await this.endTurnInTransaction(tx, context.room, context.game, context.turn);
+      } else {
+        await tx.turn.update({
+          where: { id: context.turn.id },
+          data: {
+            revealDeadlineAt: this.nextRevealDeadline(context.room.revealTimeLimitSeconds)
+          }
+        });
       }
 
       return {
@@ -525,6 +541,7 @@ export class GameService {
       const player = this.findPlayer(context.players, playerId);
 
       this.assertGameInProgress(context.game);
+      this.assertRevealDeadlineActive(context.turn);
 
       if (context.turn.phase !== TurnPhase.GUESSING) {
         throw new ApiError(HttpStatus.BAD_REQUEST, 'NOT_YOUR_TURN', 'Сейчас нельзя завершить ход');
@@ -546,6 +563,30 @@ export class GameService {
       state: await this.gameStateService.buildRoomStateForPlayer(result.roomCode, playerId),
       event: result.turnEnded
     };
+  }
+
+  async expireTurnIfDue(roomCode: string, turnId: string, dueAt: number): Promise<TimedTurnEndResult | null> {
+    return this.prisma.$transaction(async (tx) => {
+      const context = await this.loadGameContext(roomCode, tx);
+
+      if (
+        context.game.status !== GameStatus.IN_PROGRESS ||
+        context.turn.id !== turnId ||
+        context.turn.phase !== TurnPhase.GUESSING ||
+        !context.turn.revealDeadlineAt ||
+        context.turn.revealDeadlineAt.getTime() !== dueAt ||
+        context.turn.revealDeadlineAt.getTime() > Date.now()
+      ) {
+        return null;
+      }
+
+      const event = await this.endTurnInTransaction(tx, context.room, context.game, context.turn);
+
+      return {
+        roomCode: context.room.code,
+        event
+      };
+    });
   }
 
   private assertCanStart(
@@ -581,11 +622,18 @@ export class GameService {
     return players.find((player) => player.team === team && player.role === PlayerRole.SPYMASTER) ?? null;
   }
 
-  private async loadWords(dictionaryCodes: string[], difficulty: DictionaryDifficulty | undefined): Promise<string[]> {
+  private async loadWords(
+    dictionaryCodes: string[],
+    difficulty: DictionaryDifficulty,
+    category: DictionaryCategory | null
+  ): Promise<string[]> {
     const dictionaryWords = await this.prisma.dictionaryWord.findMany({
       where: {
         enabled: true,
-        ...(difficulty ? { difficulty } : {}),
+        difficulty: {
+          in: this.allowedDifficulties(difficulty)
+        },
+        ...(category ? { category } : {}),
         dictionary: {
           code: { in: dictionaryCodes },
           enabled: true,
@@ -602,11 +650,25 @@ export class GameService {
     if (words.length < CARDS_COUNT) {
       throw new ApiError(HttpStatus.BAD_REQUEST, 'VALIDATION_ERROR', 'В словаре недостаточно подходящих слов', {
         required: CARDS_COUNT,
-        available: words.length
+        available: words.length,
+        category,
+        difficulty
       });
     }
 
     return this.shuffle(words).slice(0, CARDS_COUNT);
+  }
+
+  private allowedDifficulties(difficulty: DictionaryDifficulty): DictionaryDifficulty[] {
+    if (difficulty === DictionaryDifficulty.EASY) {
+      return [DictionaryDifficulty.EASY];
+    }
+
+    if (difficulty === DictionaryDifficulty.MEDIUM) {
+      return [DictionaryDifficulty.EASY, DictionaryDifficulty.MEDIUM];
+    }
+
+    return [DictionaryDifficulty.EASY, DictionaryDifficulty.MEDIUM, DictionaryDifficulty.HARD];
   }
 
   private uniqueWords(dictionaryWords: Pick<DictionaryWord, 'word' | 'normalizedWord'>[]): string[] {
@@ -708,6 +770,37 @@ export class GameService {
     return cards.filter((card) => card.type === cardType && !card.revealed).length;
   }
 
+  private nextRevealDeadline(limitSeconds: number | null): Date | null {
+    if (!limitSeconds) {
+      return null;
+    }
+
+    return new Date(Date.now() + limitSeconds * 1000);
+  }
+
+  private assertRevealDeadlineActive(turn: Pick<Turn, 'phase' | 'revealDeadlineAt'>): void {
+    if (turn.phase !== TurnPhase.GUESSING || !turn.revealDeadlineAt) {
+      return;
+    }
+
+    if (turn.revealDeadlineAt.getTime() <= Date.now()) {
+      throw new ApiError(HttpStatus.CONFLICT, 'TURN_TIME_EXPIRED', 'Время на открытие карточки истекло');
+    }
+  }
+
+  private isMaxGuessesReached(turn: { hintCount: number | null; guessesMade: number }): boolean {
+    return turn.hintCount !== null && turn.guessesMade >= this.gameRulesService.maxGuesses(turn.hintCount);
+  }
+
+  private isSuggestionPayloadForCard(payload: Prisma.JsonValue, turnId: string, cardId: string): boolean {
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      return false;
+    }
+
+    const record = payload as Record<string, unknown>;
+    return record.turnId === turnId && record.cardId === cardId;
+  }
+
   private resolveFinish(
     currentTeam: Team,
     revealedCard: Card,
@@ -761,7 +854,8 @@ export class GameService {
       where: { id: turn.id },
       data: {
         phase: TurnPhase.ENDED,
-        endedAt
+        endedAt,
+        revealDeadlineAt: null
       }
     });
 

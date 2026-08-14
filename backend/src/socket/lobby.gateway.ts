@@ -9,7 +9,7 @@ import {
   WebSocketGateway,
   WebSocketServer
 } from '@nestjs/websockets';
-import { ChatChannel, DictionaryDifficulty, Team } from '@prisma/client';
+import { ChatChannel, DictionaryCategory, DictionaryDifficulty, Team } from '@prisma/client';
 import { Server, Socket } from 'socket.io';
 import { ChatService } from '../chat/chat.service';
 import type { ChatMessageResponse } from '../chat/chat.types';
@@ -19,6 +19,7 @@ import { HostTransferService } from '../presence/host-transfer.service';
 import { PlayerSessionService } from '../players/player-session.service';
 import { PresenceService } from '../presence/presence.service';
 import { RoomsService } from '../rooms/rooms.service';
+import { RevealTimerService } from './reveal-timer.service';
 import type { RoomStateAck, SocketAck, SocketAuthData, SocketClientData, SocketErrorPayload } from './socket.types';
 
 const ROOM_EVENT_STATE = 'room:state';
@@ -44,6 +45,7 @@ export class LobbyGateway implements OnGatewayInit, OnGatewayConnection, OnGatew
   private server!: Server;
 
   private unregisterHostTransferListener: (() => void) | null = null;
+  private unregisterRevealTimerListener: (() => void) | null = null;
 
   constructor(
     private readonly chatService: ChatService,
@@ -51,6 +53,7 @@ export class LobbyGateway implements OnGatewayInit, OnGatewayConnection, OnGatew
     private readonly hostTransferService: HostTransferService,
     private readonly playerSessionService: PlayerSessionService,
     private readonly presenceService: PresenceService,
+    private readonly revealTimerService: RevealTimerService,
     private readonly roomsService: RoomsService
   ) {}
 
@@ -60,6 +63,10 @@ export class LobbyGateway implements OnGatewayInit, OnGatewayConnection, OnGatew
         oldHostPlayerId: result.oldHostPlayerId,
         newHostPlayerId: result.newHostPlayerId
       });
+      await this.broadcastRoomState(result.roomCode);
+    });
+    this.unregisterRevealTimerListener = this.revealTimerService.registerListener(async (result) => {
+      this.server.to(this.roomName(result.roomCode)).emit(GAME_EVENT_TURN_ENDED, result.event);
       await this.broadcastRoomState(result.roomCode);
     });
 
@@ -83,6 +90,7 @@ export class LobbyGateway implements OnGatewayInit, OnGatewayConnection, OnGatew
 
   onModuleDestroy(): void {
     this.unregisterHostTransferListener?.();
+    this.unregisterRevealTimerListener?.();
   }
 
   async handleConnection(client: Socket): Promise<void> {
@@ -234,15 +242,23 @@ export class LobbyGateway implements OnGatewayInit, OnGatewayConnection, OnGatew
     });
   }
 
-  @SubscribeMessage('room:start-game')
-  async startGame(@ConnectedSocket() client: Socket, @MessageBody() payload: unknown): Promise<RoomStateAck> {
+  @SubscribeMessage('room:update-settings')
+  async updateSettings(@ConnectedSocket() client: Socket, @MessageBody() payload: unknown): Promise<RoomStateAck> {
     return this.runAction(client, async (session) => {
-      const dictionaryCodes = this.readDictionaryCodes(payload);
-      const difficulty = this.readOptionalDifficulty(payload);
-      const state = await this.gameService.startGame(session.roomCode, session.playerId, {
-        dictionaryCodes,
-        difficulty
+      const state = await this.roomsService.updateSettings(session.roomCode, session.playerId, {
+        wordCategory: this.readOptionalDictionaryCategory(payload, 'wordCategory'),
+        difficulty: this.readOptionalDifficulty(payload),
+        revealTimeLimitSeconds: this.readOptionalRevealTimeLimit(payload, 'revealTimeLimitSeconds')
       });
+      await this.broadcastRoomState(session.roomCode);
+      return state;
+    });
+  }
+
+  @SubscribeMessage('room:start-game')
+  async startGame(@ConnectedSocket() client: Socket): Promise<RoomStateAck> {
+    return this.runAction(client, async (session) => {
+      const state = await this.gameService.startGame(session.roomCode, session.playerId);
 
       if (state.game) {
         this.server.to(this.roomName(session.roomCode)).emit(GAME_EVENT_STARTED, {
@@ -275,6 +291,7 @@ export class LobbyGateway implements OnGatewayInit, OnGatewayConnection, OnGatew
       const count = this.readPositiveInteger(payload, 'count');
       const result = await this.gameService.giveHint(session.roomCode, session.playerId, word, count);
       this.server.to(this.roomName(session.roomCode)).emit(GAME_EVENT_HINT_GIVEN, result.event);
+      await this.revealTimerService.scheduleFromState(result.state);
       await this.broadcastRoomState(session.roomCode);
       return result.state;
     });
@@ -295,12 +312,12 @@ export class LobbyGateway implements OnGatewayInit, OnGatewayConnection, OnGatew
   async suggestCardReveal(
     @ConnectedSocket() client: Socket,
     @MessageBody() payload: unknown
-  ): Promise<SocketAck<ChatMessageResponse>> {
+  ): Promise<RoomStateAck> {
     return this.runAction(client, async (session) => {
       const cardId = this.readString(payload, 'cardId');
       const result = await this.gameService.suggestCardReveal(session.roomCode, session.playerId, cardId);
-      await this.broadcastChatMessage(session.roomCode, result.message);
-      return result.message;
+      await this.broadcastRoomState(session.roomCode);
+      return result.state;
     });
   }
 
@@ -319,6 +336,7 @@ export class LobbyGateway implements OnGatewayInit, OnGatewayConnection, OnGatew
         this.server.to(this.roomName(session.roomCode)).emit(GAME_EVENT_FINISHED, result.finished);
       }
 
+      await this.revealTimerService.scheduleFromState(result.state);
       await this.broadcastRoomState(session.roomCode);
       return result.state;
     });
@@ -384,6 +402,7 @@ export class LobbyGateway implements OnGatewayInit, OnGatewayConnection, OnGatew
 
         try {
           const state = await this.roomsService.buildRoomStateForPlayer(data.roomCode, data.playerId);
+          await this.revealTimerService.scheduleFromState(state);
           roomSocket.emit(ROOM_EVENT_STATE, state);
         } catch (error) {
           roomSocket.emit(SOCKET_EVENT_ERROR, this.toErrorPayload(error));
@@ -491,24 +510,6 @@ export class LobbyGateway implements OnGatewayInit, OnGatewayConnection, OnGatew
     throw new ApiError(HttpStatus.BAD_REQUEST, 'VALIDATION_ERROR', 'Неизвестная команда', { field });
   }
 
-  private readDictionaryCodes(payload: unknown): string[] | undefined {
-    if (!this.isRecord(payload) || payload.dictionaryCodes === undefined) {
-      return undefined;
-    }
-
-    if (
-      !Array.isArray(payload.dictionaryCodes) ||
-      payload.dictionaryCodes.length === 0 ||
-      !payload.dictionaryCodes.every((code) => typeof code === 'string' && code.trim().length > 0)
-    ) {
-      throw new ApiError(HttpStatus.BAD_REQUEST, 'VALIDATION_ERROR', 'Некорректный список словарей', {
-        field: 'dictionaryCodes'
-      });
-    }
-
-    return payload.dictionaryCodes.map((code) => code.trim());
-  }
-
   private readOptionalDifficulty(payload: unknown): DictionaryDifficulty | undefined {
     if (!this.isRecord(payload) || payload.difficulty === undefined || payload.difficulty === null) {
       return undefined;
@@ -523,6 +524,42 @@ export class LobbyGateway implements OnGatewayInit, OnGatewayConnection, OnGatew
     }
 
     throw new ApiError(HttpStatus.BAD_REQUEST, 'VALIDATION_ERROR', 'Неизвестная сложность', { field: 'difficulty' });
+  }
+
+  private readOptionalDictionaryCategory(payload: unknown, field: string): DictionaryCategory | null | undefined {
+    if (!this.isRecord(payload) || payload[field] === undefined) {
+      return undefined;
+    }
+
+    const value = payload[field];
+
+    if (value === null || value === '') {
+      return null;
+    }
+
+    if (Object.values(DictionaryCategory).includes(value as DictionaryCategory)) {
+      return value as DictionaryCategory;
+    }
+
+    throw new ApiError(HttpStatus.BAD_REQUEST, 'VALIDATION_ERROR', 'Неизвестная тема слов', { field });
+  }
+
+  private readOptionalRevealTimeLimit(payload: unknown, field: string): number | null | undefined {
+    if (!this.isRecord(payload) || payload[field] === undefined) {
+      return undefined;
+    }
+
+    const value = payload[field];
+
+    if (value === null) {
+      return null;
+    }
+
+    if (typeof value === 'number' && [15, 30, 45, 60, 90, 120].includes(value)) {
+      return value;
+    }
+
+    throw new ApiError(HttpStatus.BAD_REQUEST, 'VALIDATION_ERROR', 'Неизвестный лимит времени', { field });
   }
 
   private readChatScope(payload: unknown): ChatChannel {

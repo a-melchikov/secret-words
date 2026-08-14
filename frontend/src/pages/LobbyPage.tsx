@@ -4,12 +4,18 @@ import type { Socket } from 'socket.io-client';
 import { useAppStore } from '../app/store';
 import { useLobbyStore } from '../features/lobby/lobby-store';
 import {
+  DICTIONARY_CATEGORIES,
+  DICTIONARY_DIFFICULTIES,
+  REVEAL_TIME_LIMIT_OPTIONS,
   RoomsApiError,
   roomsApi,
+  type DictionaryCategory,
+  type DictionaryDifficulty,
   type PlayerSummary,
   type RoomStateResponse,
   type Team
 } from '../shared/api/rooms';
+import { dictionaryCategoryLabels, dictionaryDifficultyLabels, revealLimitLabel } from '../shared/lib/room-labels';
 import { createSocketClient } from '../shared/socket/socket-client';
 
 interface SocketErrorPayload {
@@ -316,7 +322,15 @@ export function LobbyPage(): JSX.Element {
   }
 
   function handleStartGame(): void {
-    emitCurrentSocketAction('room:start-game', { dictionaryCodes: ['general'] });
+    emitCurrentSocketAction('room:start-game', {});
+  }
+
+  function handleUpdateSettings(payload: {
+    wordCategory?: DictionaryCategory | null;
+    difficulty?: DictionaryDifficulty;
+    revealTimeLimitSeconds?: number | null;
+  }): void {
+    emitCurrentSocketAction('room:update-settings', payload);
   }
 
   async function handleCopyInviteLink(): Promise<void> {
@@ -362,7 +376,7 @@ export function LobbyPage(): JSX.Element {
     <section className="page-section lobby-section">
       <div className="lobby-title-row">
         <div>
-          <p className="eyebrow">Приватная комната</p>
+          <p className="eyebrow">{roomState?.room.isPublic ? 'Публичная комната' : 'Приватная комната'}</p>
           <div className="room-heading-row">
             <h1>
               Комната <span className="room-code-accent">{displayedRoomCode}</span>
@@ -427,6 +441,12 @@ export function LobbyPage(): JSX.Element {
             </div>
           )}
 
+          <LobbySettingsPanel
+            isHost={roomState.me.isHost}
+            room={roomState.room}
+            onUpdateSettings={handleUpdateSettings}
+          />
+
           <div className="lobby-grid">
             <TeamPanel
               currentPlayerId={roomState.me.id}
@@ -457,6 +477,86 @@ export function LobbyPage(): JSX.Element {
             />
           </div>
         </>
+      )}
+    </section>
+  );
+}
+
+function LobbySettingsPanel({
+  isHost,
+  room,
+  onUpdateSettings
+}: {
+  isHost: boolean;
+  room: RoomStateResponse['room'];
+  onUpdateSettings: (payload: {
+    wordCategory?: DictionaryCategory | null;
+    difficulty?: DictionaryDifficulty;
+    revealTimeLimitSeconds?: number | null;
+  }) => void;
+}): JSX.Element {
+  const categoryText = room.wordCategory ? dictionaryCategoryLabels[room.wordCategory] : 'Все темы';
+
+  return (
+    <section className="lobby-settings-panel">
+      <div className="lobby-settings-summary">
+        <span>{room.isPublic ? 'Публичная' : 'Приватная'}</span>
+        <span>{categoryText}</span>
+        <span>{dictionaryDifficultyLabels[room.difficulty]}</span>
+        <span>{revealLimitLabel(room.revealTimeLimitSeconds)}</span>
+      </div>
+      {isHost && (
+        <div className="lobby-settings-controls">
+          <label className="field compact-field">
+            <span>Тема</span>
+            <select
+              value={room.wordCategory ?? ''}
+              onChange={(event) =>
+                onUpdateSettings({
+                  wordCategory: event.target.value ? (event.target.value as DictionaryCategory) : null
+                })
+              }
+            >
+              <option value="">Все темы</option>
+              {DICTIONARY_CATEGORIES.map((category) => (
+                <option key={category} value={category}>
+                  {dictionaryCategoryLabels[category]}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field compact-field">
+            <span>Сложность</span>
+            <select
+              value={room.difficulty}
+              onChange={(event) => onUpdateSettings({ difficulty: event.target.value as DictionaryDifficulty })}
+            >
+              {DICTIONARY_DIFFICULTIES.map((difficulty) => (
+                <option key={difficulty} value={difficulty}>
+                  {dictionaryDifficultyLabels[difficulty]}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field compact-field">
+            <span>Открытие</span>
+            <select
+              value={room.revealTimeLimitSeconds ?? ''}
+              onChange={(event) =>
+                onUpdateSettings({
+                  revealTimeLimitSeconds: event.target.value ? Number(event.target.value) : null
+                })
+              }
+            >
+              <option value="">Без ограничения</option>
+              {REVEAL_TIME_LIMIT_OPTIONS.map((seconds) => (
+                <option key={seconds} value={seconds}>
+                  {seconds} секунд
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
       )}
     </section>
   );
@@ -612,6 +712,8 @@ function TeamPanel({
   onKickPlayer,
   onSetSpymaster
 }: TeamPanelProps): JSX.Element {
+  const [isCollapsed, setIsCollapsed] = useState(false);
+
   return (
     <section className={`team-panel team-${team.toLowerCase()}`}>
       <div className="team-panel-header">
@@ -619,23 +721,37 @@ function TeamPanel({
           <h2>{teamLabels[team]}</h2>
           <span className="team-count">{players.length} игроков</span>
         </div>
-        <button className="button compact" type="button" onClick={() => onChangeTeam(team)}>
-          Выбрать
-        </button>
+        <div className="team-header-actions">
+          <button
+            aria-expanded={!isCollapsed}
+            className="button compact team-collapse-button"
+            type="button"
+            onClick={() => setIsCollapsed((value) => !value)}
+          >
+            {isCollapsed ? 'Показать' : 'Скрыть'}
+          </button>
+          <button className="button compact" type="button" onClick={() => onChangeTeam(team)}>
+            Выбрать
+          </button>
+        </div>
       </div>
-      <div className="team-panel-actions">
-        <button className="button compact team-secondary-action" type="button" onClick={() => onBecomeSpymaster(team)}>
-          Стать капитаном
-        </button>
-      </div>
-      <PlayerRows
-        currentPlayerId={currentPlayerId}
-        isHost={isHost}
-        players={players}
-        team={team}
-        onKickPlayer={onKickPlayer}
-        onSetSpymaster={onSetSpymaster}
-      />
+      {!isCollapsed && (
+        <>
+          <div className="team-panel-actions">
+            <button className="button compact team-secondary-action" type="button" onClick={() => onBecomeSpymaster(team)}>
+              Стать капитаном
+            </button>
+          </div>
+          <PlayerRows
+            currentPlayerId={currentPlayerId}
+            isHost={isHost}
+            players={players}
+            team={team}
+            onKickPlayer={onKickPlayer}
+            onSetSpymaster={onSetSpymaster}
+          />
+        </>
+      )}
     </section>
   );
 }
@@ -655,6 +771,8 @@ function SpectatorsPanel({
   onChangeTeam,
   onKickPlayer
 }: SpectatorsPanelProps): JSX.Element {
+  const [isCollapsed, setIsCollapsed] = useState(false);
+
   return (
     <section className="team-panel spectators-panel">
       <div className="team-panel-header">
@@ -662,18 +780,30 @@ function SpectatorsPanel({
           <h2>Зрители</h2>
           <span className="team-count">{players.length} зрителей</span>
         </div>
-        <button className="button compact" type="button" onClick={() => onChangeTeam(null)}>
-          В зрители
-        </button>
+        <div className="team-header-actions">
+          <button
+            aria-expanded={!isCollapsed}
+            className="button compact team-collapse-button"
+            type="button"
+            onClick={() => setIsCollapsed((value) => !value)}
+          >
+            {isCollapsed ? 'Показать' : 'Скрыть'}
+          </button>
+          <button className="button compact" type="button" onClick={() => onChangeTeam(null)}>
+            В зрители
+          </button>
+        </div>
       </div>
-      <PlayerRows
-        currentPlayerId={currentPlayerId}
-        isHost={isHost}
-        players={players}
-        team={null}
-        onKickPlayer={onKickPlayer}
-        onSetSpymaster={() => undefined}
-      />
+      {!isCollapsed && (
+        <PlayerRows
+          currentPlayerId={currentPlayerId}
+          isHost={isHost}
+          players={players}
+          team={null}
+          onKickPlayer={onKickPlayer}
+          onSetSpymaster={() => undefined}
+        />
+      )}
     </section>
   );
 }

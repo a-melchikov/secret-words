@@ -1,6 +1,7 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { ChatChannel, GameEventType, PlayerRole, RoomStatus, Team, type Player, type Room } from '@prisma/client';
 import { ApiError } from '../common/errors/api-error';
+import { PlayerSessionService } from '../players/player-session.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
 import type { ChatMessageResponse, SendChatMessageInput } from './chat.types';
@@ -13,6 +14,7 @@ const CHAT_RATE_LIMIT_WINDOW_SECONDS = 10;
 export class ChatService {
   constructor(
     private readonly prisma: PrismaService,
+    private readonly playerSessionService: PlayerSessionService,
     private readonly redisService: RedisService
   ) {}
 
@@ -102,6 +104,58 @@ export class ChatService {
     return new Set(players.map((player) => player.id));
   }
 
+  async getRecentMessages(input: {
+    roomCode: string | undefined;
+    playerId: string | undefined;
+    sessionToken: string | undefined;
+    limit?: number;
+  }): Promise<ChatMessageResponse[]> {
+    if (!input.roomCode || !input.playerId || !input.sessionToken) {
+      throw new ApiError(HttpStatus.NOT_FOUND, 'PLAYER_NOT_FOUND', 'Игрок не найден');
+    }
+
+    const session = await this.playerSessionService.authenticate(input.roomCode, input.playerId, input.sessionToken);
+    const limit = this.normalizeLimit(input.limit);
+    const accessibleChannels: Array<{ scope: ChatChannel; team?: Team }> = [
+      {
+        scope: ChatChannel.GLOBAL
+      }
+    ];
+
+    if (session.player.role !== PlayerRole.SPECTATOR && session.player.team) {
+      accessibleChannels.push({
+        scope: ChatChannel.TEAM,
+        team: session.player.team
+      });
+    }
+
+    const messages = await this.prisma.chatMessage.findMany({
+      where: {
+        roomId: session.room.id,
+        gameId: session.room.currentGameId,
+        OR: accessibleChannels
+      },
+      include: {
+        player: true
+      },
+      orderBy: {
+        createdAt: 'desc'
+      },
+      take: limit
+    });
+
+    return messages.reverse().map((message) => ({
+      id: message.id,
+      scope: message.scope,
+      team: message.team,
+      playerTeam: message.player.team,
+      playerId: message.playerId,
+      displayName: message.player.displayName,
+      text: message.text,
+      createdAt: message.createdAt.toISOString()
+    }));
+  }
+
   private cleanText(text: string): string {
     const normalizedText = text.trim();
 
@@ -130,6 +184,14 @@ export class ChatService {
         retryAfterSeconds: CHAT_RATE_LIMIT_WINDOW_SECONDS
       });
     }
+  }
+
+  private normalizeLimit(limit: number | undefined): number {
+    if (!limit || !Number.isFinite(limit)) {
+      return 100;
+    }
+
+    return Math.min(Math.max(Math.trunc(limit), 1), 200);
   }
 
   private validateScope(room: Room, player: Player, input: SendChatMessageInput): Team | null {

@@ -13,6 +13,11 @@ export class RoomsController {
     return this.roomsService.createRoom(dto, ip);
   }
 
+  @Get()
+  listPublicRooms() {
+    return this.roomsService.listPublicRooms();
+  }
+
   @Get(':code/public')
   getPublicRoom(@Param('code') code: string) {
     return this.roomsService.getPublicRoom(code);

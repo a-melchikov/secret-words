@@ -1,5 +1,7 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import {
+  DictionaryCategory,
+  DictionaryDifficulty,
   GameEventType,
   GameStatus,
   PlayerRole,
@@ -22,6 +24,7 @@ import type { JoinRoomDto } from './dto/join-room.dto';
 import type { ReconnectRoomDto } from './dto/reconnect-room.dto';
 import type {
   PlayerSummary,
+  PublicRoomListItem,
   PublicRoomResponse,
   RoomSessionResponse,
   RoomStateResponse,
@@ -33,6 +36,14 @@ const ROOM_CODE_LENGTH = 6;
 const MAX_ROOM_CODE_ATTEMPTS = 20;
 const CREATE_ROOM_RATE_LIMIT_MAX = 10;
 const CREATE_ROOM_RATE_LIMIT_WINDOW_SECONDS = 60;
+const DEFAULT_DIFFICULTY = DictionaryDifficulty.MEDIUM;
+const ALLOWED_REVEAL_TIME_LIMIT_SECONDS = [15, 30, 45, 60, 90, 120] as const;
+
+export interface UpdateRoomSettingsInput {
+  wordCategory?: DictionaryCategory | null;
+  difficulty?: DictionaryDifficulty;
+  revealTimeLimitSeconds?: number | null;
+}
 
 export interface PresenceUpdateResult {
   roomCode: string;
@@ -65,9 +76,11 @@ export class RoomsService {
   async createRoom(dto: CreateRoomDto, clientId = 'unknown'): Promise<RoomSessionResponse> {
     await this.assertCreateRoomRateLimit(clientId);
 
-    const password = this.cleanPassword(dto.password);
+    const roomSettings = this.cleanRoomSettings(dto);
+    const isPublic = dto.isPublic === true;
+    const password = isPublic ? null : this.cleanRequiredPassword(dto.password);
     const displayName = this.cleanDisplayName(dto.hostName);
-    const passwordHash = await this.secretsService.hashPassword(password);
+    const passwordHash = password ? await this.secretsService.hashPassword(password) : null;
     const session = this.playerSessionService.createSession();
 
     for (let attempt = 0; attempt < MAX_ROOM_CODE_ATTEMPTS; attempt += 1) {
@@ -78,7 +91,11 @@ export class RoomsService {
           const room = await tx.room.create({
             data: {
               code,
-              passwordHash
+              passwordHash,
+              isPublic,
+              wordCategory: roomSettings.wordCategory,
+              difficulty: roomSettings.difficulty,
+              revealTimeLimitSeconds: roomSettings.revealTimeLimitSeconds
             }
           });
 
@@ -144,14 +161,49 @@ export class RoomsService {
     return {
       code: room.code,
       status: room.status,
-      requiresPassword: true,
+      isPublic: room.isPublic,
+      requiresPassword: Boolean(room.passwordHash),
+      wordCategory: room.wordCategory,
+      difficulty: room.difficulty,
+      revealTimeLimitSeconds: room.revealTimeLimitSeconds,
       playersCount: room._count.players
     };
   }
 
+  async listPublicRooms(): Promise<PublicRoomListItem[]> {
+    const rooms = await this.prisma.room.findMany({
+      where: {
+        isPublic: true,
+        status: {
+          in: [RoomStatus.LOBBY, RoomStatus.IN_PROGRESS]
+        }
+      },
+      include: {
+        _count: {
+          select: { players: true }
+        }
+      },
+      orderBy: [{ lastActivityAt: 'desc' }, { createdAt: 'desc' }],
+      take: 50
+    });
+
+    return rooms.map((room) => ({
+      code: room.code,
+      status: room.status,
+      isPublic: room.isPublic,
+      requiresPassword: Boolean(room.passwordHash),
+      wordCategory: room.wordCategory,
+      difficulty: room.difficulty,
+      revealTimeLimitSeconds: room.revealTimeLimitSeconds,
+      playersCount: room._count.players,
+      createdAt: room.createdAt.toISOString(),
+      lastActivityAt: room.lastActivityAt.toISOString()
+    }));
+  }
+
   async joinRoom(code: string, dto: JoinRoomDto): Promise<RoomSessionResponse> {
     const roomCode = this.cleanRoomCode(code);
-    const password = this.cleanPassword(dto.password);
+    const password = this.cleanOptionalPassword(dto.password);
     const displayName = this.cleanDisplayName(dto.displayName);
     const room = await this.prisma.room.findUnique({
       where: { code: roomCode }
@@ -165,10 +217,16 @@ export class RoomsService {
       throw new ApiError(HttpStatus.CONFLICT, 'ROOM_NOT_IN_LOBBY', 'Комната уже завершена');
     }
 
-    const passwordMatches = await this.secretsService.verifyPassword(password, room.passwordHash);
+    if (room.passwordHash) {
+      if (!password) {
+        throw new ApiError(HttpStatus.BAD_REQUEST, 'ROOM_PASSWORD_REQUIRED', 'Пароль комнаты обязателен');
+      }
 
-    if (!passwordMatches) {
-      throw new ApiError(HttpStatus.UNAUTHORIZED, 'ROOM_PASSWORD_INVALID', 'Неверный пароль комнаты');
+      const passwordMatches = await this.secretsService.verifyPassword(password, room.passwordHash);
+
+      if (!passwordMatches) {
+        throw new ApiError(HttpStatus.UNAUTHORIZED, 'ROOM_PASSWORD_INVALID', 'Неверный пароль комнаты');
+      }
     }
 
     await this.assertDisplayNameAvailable(room.id, displayName);
@@ -319,6 +377,32 @@ export class RoomsService {
 
   async buildRoomStateForPlayer(code: string, currentPlayerId: string): Promise<RoomStateResponse> {
     return this.gameStateService.buildRoomStateForPlayer(code, currentPlayerId);
+  }
+
+  async updateSettings(
+    roomCode: string,
+    hostPlayerId: string,
+    input: UpdateRoomSettingsInput
+  ): Promise<RoomStateResponse> {
+    const { room } = await this.assertHostInLobby(roomCode, hostPlayerId);
+    const settings = this.cleanRoomSettings({
+      wordCategory: input.wordCategory === undefined ? room.wordCategory : input.wordCategory,
+      difficulty: input.difficulty ?? room.difficulty,
+      revealTimeLimitSeconds:
+        input.revealTimeLimitSeconds === undefined ? room.revealTimeLimitSeconds : input.revealTimeLimitSeconds
+    });
+
+    await this.prisma.room.update({
+      where: { id: room.id },
+      data: {
+        wordCategory: settings.wordCategory,
+        difficulty: settings.difficulty,
+        revealTimeLimitSeconds: settings.revealTimeLimitSeconds,
+        lastActivityAt: new Date()
+      }
+    });
+
+    return this.buildRoomStateForPlayer(room.code, hostPlayerId);
   }
 
   async markPlayerOnline(roomCode: string, playerId: string): Promise<PresenceUpdateResult> {
@@ -851,7 +935,12 @@ export class RoomsService {
     return {
       id: room.id,
       code: room.code,
-      status: room.status
+      status: room.status,
+      isPublic: room.isPublic,
+      requiresPassword: Boolean(room.passwordHash),
+      wordCategory: room.wordCategory,
+      difficulty: room.difficulty,
+      revealTimeLimitSeconds: room.revealTimeLimitSeconds
     };
   }
 
@@ -878,7 +967,7 @@ export class RoomsService {
     return normalizedDisplayName;
   }
 
-  private cleanPassword(password: string): string {
+  private cleanRequiredPassword(password: string | undefined): string {
     const normalizedPassword = password?.trim() ?? '';
 
     if (normalizedPassword.length < 3) {
@@ -893,6 +982,65 @@ export class RoomsService {
     }
 
     return normalizedPassword;
+  }
+
+  private cleanOptionalPassword(password: string | undefined): string | null {
+    const normalizedPassword = password?.trim() ?? '';
+
+    if (!normalizedPassword) {
+      return null;
+    }
+
+    if (normalizedPassword.length < 3) {
+      throw new ApiError(HttpStatus.BAD_REQUEST, 'ROOM_PASSWORD_REQUIRED', 'Пароль комнаты обязателен');
+    }
+
+    if (normalizedPassword.length > 64) {
+      throw new ApiError(HttpStatus.BAD_REQUEST, 'VALIDATION_ERROR', 'Пароль должен быть не длиннее 64 символов', {
+        field: 'password',
+        maxLength: 64
+      });
+    }
+
+    return normalizedPassword;
+  }
+
+  private cleanRoomSettings(input: UpdateRoomSettingsInput): Required<UpdateRoomSettingsInput> {
+    const wordCategory = input.wordCategory ?? null;
+    const difficulty = input.difficulty ?? DEFAULT_DIFFICULTY;
+    const revealTimeLimitSeconds = input.revealTimeLimitSeconds ?? null;
+
+    if (
+      wordCategory !== null &&
+      !Object.values(DictionaryCategory).includes(wordCategory)
+    ) {
+      throw new ApiError(HttpStatus.BAD_REQUEST, 'VALIDATION_ERROR', 'Неизвестная тема слов', {
+        field: 'wordCategory'
+      });
+    }
+
+    if (!Object.values(DictionaryDifficulty).includes(difficulty)) {
+      throw new ApiError(HttpStatus.BAD_REQUEST, 'VALIDATION_ERROR', 'Неизвестная сложность', {
+        field: 'difficulty'
+      });
+    }
+
+    if (
+      revealTimeLimitSeconds !== null &&
+      !ALLOWED_REVEAL_TIME_LIMIT_SECONDS.includes(
+        revealTimeLimitSeconds as (typeof ALLOWED_REVEAL_TIME_LIMIT_SECONDS)[number]
+      )
+    ) {
+      throw new ApiError(HttpStatus.BAD_REQUEST, 'VALIDATION_ERROR', 'Неизвестный лимит времени', {
+        field: 'revealTimeLimitSeconds'
+      });
+    }
+
+    return {
+      wordCategory,
+      difficulty,
+      revealTimeLimitSeconds
+    };
   }
 
   private async assertCreateRoomRateLimit(clientId: string): Promise<void> {
